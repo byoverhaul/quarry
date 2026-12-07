@@ -19,6 +19,7 @@ import {
 } from "../protocol/generated";
 import { attachSurfaceWebview } from "../results/webview-panel";
 import { type ConfirmWarning, confirmWarning } from "../shared/confirm-warning";
+import { panelIconPath } from "../shared/panel-icons";
 import {
   type DesignerHostToWebview,
   type DesignerMode,
@@ -201,6 +202,7 @@ export class TableDesignerManager implements vscode.Disposable {
         retainContextWhenHidden: false,
       },
     );
+    panel.iconPath = panelIconPath(this.extensionUri, "table-designer");
     attachSurfaceWebview(panel.webview, this.extensionUri, "table-designer", title);
     this.panels.set(key, panel);
 

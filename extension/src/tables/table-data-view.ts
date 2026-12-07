@@ -27,6 +27,7 @@ import {
 } from "../protocol/generated";
 import { attachSurfaceWebview } from "../results/webview-panel";
 import { type ConfirmWarning, confirmWarning } from "../shared/confirm-warning";
+import { panelIconPath } from "../shared/panel-icons";
 import {
   parseTableViewWebviewToHost,
   type TableQueryState,
@@ -136,6 +137,7 @@ export class TableDataViewManager implements vscode.Disposable {
         retainContextWhenHidden: false,
       },
     );
+    panel.iconPath = panelIconPath(this.extensionUri, "table-data");
     attachSurfaceWebview(panel.webview, this.extensionUri, "table-view", title);
 
     const tab: TableTab = {

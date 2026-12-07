@@ -9,6 +9,7 @@ import {
   parseConnectionWebviewToHost,
   validateConnectionDraft,
 } from "../shared/connection-messages";
+import { panelIconPath } from "../shared/panel-icons";
 import type { ConnectionStore, Profile } from "./connection-store";
 import type { ConnectionsView } from "./connections-view";
 import { buildConnectionEditorInit, draftToProfile, draftToTestParams } from "./profile-transfer";
@@ -83,6 +84,7 @@ export class ConnectionEditorManager implements vscode.Disposable {
         retainContextWhenHidden: false,
       },
     );
+    panel.iconPath = panelIconPath(this.extensionUri, "connection");
     attachSurfaceWebview(panel.webview, this.extensionUri, "connection", title);
     this.panels.set(key, panel);
 

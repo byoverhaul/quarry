@@ -40,6 +40,7 @@ import {
   type OpsWebviewToHost,
   parseOpsWebviewToHost,
 } from "../shared/ops-messages";
+import { type PanelIconName, panelIconPath } from "../shared/panel-icons";
 
 const LARGE_SQLITE_WARNING_BYTES = 512 * 1024 * 1024;
 /** Bounds early job events buffered while a job-start request is in flight. */
@@ -132,7 +133,7 @@ export class OpsWorkspaceManager implements vscode.Disposable {
   async openExport(options: Omit<OpsExportContext, "mode">): Promise<void> {
     const key = `export:${options.resultId}`;
     const context: OpsExportContext = { mode: "export", ...options };
-    this.openOrReveal(key, "Export Result", context);
+    this.openOrReveal(key, "Export Result", "export", context);
   }
 
   async openImport(profile: Profile, path: string[]): Promise<void> {
@@ -168,6 +169,7 @@ export class OpsWorkspaceManager implements vscode.Disposable {
       this.openOrReveal(
         `import:${profile.id}:${tableName}`,
         `Import: ${desc.table}`,
+        "import",
         context,
         profile,
       );
@@ -226,7 +228,13 @@ export class OpsWorkspaceManager implements vscode.Disposable {
       supportsRestore,
       ...(restoreNote !== undefined ? { restoreNote } : {}),
     };
-    this.openOrReveal(`backup:${profile.id}`, `Backup: ${profile.label}`, context, profile);
+    this.openOrReveal(
+      `backup:${profile.id}`,
+      `Backup: ${profile.label}`,
+      "backup",
+      context,
+      profile,
+    );
   }
 
   async openHistory(initialTab: "history" | "saved" = "history"): Promise<void> {
@@ -245,6 +253,7 @@ export class OpsWorkspaceManager implements vscode.Disposable {
     this.openOrReveal(
       "history",
       initialTab === "saved" ? "Saved Queries" : "Query History",
+      "history",
       context,
     );
   }
@@ -260,6 +269,7 @@ export class OpsWorkspaceManager implements vscode.Disposable {
   private openOrReveal(
     key: string,
     title: string,
+    icon: PanelIconName,
     context: OpsInitContext,
     profile?: Profile,
   ): void {
@@ -270,6 +280,7 @@ export class OpsWorkspaceManager implements vscode.Disposable {
         existing.profile = profile;
       }
       existing.panel.title = title;
+      existing.panel.iconPath = panelIconPath(this.extensionUri, icon);
       existing.panel.reveal(vscode.ViewColumn.Active);
       if (existing.ready) {
         this.post(existing, { type: "init", context });
@@ -286,6 +297,7 @@ export class OpsWorkspaceManager implements vscode.Disposable {
         retainContextWhenHidden: false,
       },
     );
+    panel.iconPath = panelIconPath(this.extensionUri, icon);
     attachSurfaceWebview(panel.webview, this.extensionUri, "ops", title);
 
     const entry: PanelEntry = {
