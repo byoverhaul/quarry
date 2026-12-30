@@ -30,9 +30,10 @@ flowchart TB
     G2{{"Gate 2: Signed full release, clean installs, and 30 days on both registries with zero open data-loss or credential-leak bugs"}}
     P3["<b>Phase 3 · GUI workspace & visual operations</b> (8–10 weeks, est.)<br/>Multi-entry React webview kit, GUI Connection Editor + groups & URI paste<br/>Editor-tab Table Data View (filter, sort, inspector) & safe inline PK editing<br/>Visual Table Designer + DDL preview, GUI export/import/backup & history"]
     G3{{"Gate 3: GUI flows replace multi-step native dialogs; Playwright + real-DB DML/DDL/backup suites pass; zero secret leaks in webview state"}}
-    P4["<b>Phase 4 · Deferred backlog (v3+)</b><br/>ER diagram viewer, mock data generator, SQL Server, EXPLAIN viewer<br/>Server-side cursors, ~/.ssh/config, credential providers, MessagePack"]
+    P4["<b>Phase 4 · Query & schema intelligence</b> (6–8 weeks, est.)<br/>Multi-engine EXPLAIN / execution plan viewer (Postgres, MySQL/MariaDB, SQLite)<br/>Interactive ER diagram viewer from catalog FK metadata"]
+    G4{{"Gate 4: EXPLAIN & ER diagram webview + real-DB suites pass; bundles stay isolated"}}
 
-    P0 --> G0 --> P1 --> G1 --> P2 --> G2 --> P3 --> G3 -.-> P4
+    P0 --> G0 --> P1 --> G1 --> P2 --> G2 --> P3 --> G3 --> P4 --> G4
 ```
 
 ## Non-negotiable architectural invariants
@@ -459,7 +460,7 @@ cross-engine migration as separate product decisions.
   [Phase 3 remote workspace verification](tests/2026-12-04T21-02-00-0800/phase-3-remote-qa.md).
 
 MySQL and MariaDB backup and restore moved to the
-[Phase 4 backlog](#phase-4-deferred-backlog-v3). Build them only when demand
+[deferred backlog](#deferred-backlog-v3). Build them only when demand
 warrants it.
 
 ### Phase 3 exit gate
@@ -481,16 +482,53 @@ Phase 3 is complete only when all of the following pass on a clean CI run:
 
 ---
 
-## Phase 4: Deferred backlog (v3+)
+## Phase 4: Query and schema intelligence (6–8 weeks, est.)
 
-Do not start any item below until Phase 3's exit gate is met and user demand justifies the maintenance cost. Permanently keep 40-engine NoSQL/infra sprawl (Redis, MongoDB, Kafka, Docker, SFTP/SSH terminal) out of Quarry's relational core.
+**Objective:** Give developers deep visibility into query performance and relational schema structure—an interactive multi-engine **`EXPLAIN` / execution plan viewer** and a schema-level **ER diagram viewer**—while preserving Quarry's strict Rust ownership, bounded memory, real server-side cancellation, and lightweight per-surface webview bundles.
+
+### Milestone 4.1: `EXPLAIN` / execution plan viewer
+
+Explain and analyze queries across PostgreSQL, MySQL/MariaDB, and SQLite directly from SQL editors without leaving VS Code or squinting at raw plan JSON.
+
+- [ ] Add dialect `EXPLAIN` SQL construction and normalized plan parsers in `dbcore-sql`:
+  - [ ] Validate single non-empty statements via `split_statements` (rejecting multi-statement smuggling and already-explained queries cleanly) and check destructive/DML safety before `EXPLAIN ANALYZE`
+  - [ ] PostgreSQL: `EXPLAIN (FORMAT JSON, VERBOSE)` and `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON, VERBOSE)` with recursive node parsing, inclusive vs. exclusive self-time (`actual_total_time * actual_loops`), buffer stats, and hotspot/skew warnings
+  - [ ] MySQL / MariaDB: `EXPLAIN FORMAT=JSON` (both engines), MariaDB `ANALYZE FORMAT=JSON`, and MySQL 8 `EXPLAIN ANALYZE` tree parser with full-scan, filesort, and temp-table warnings
+  - [ ] SQLite: `EXPLAIN QUERY PLAN` `(id, parent, notused, detail)` hierarchy builder with full `SCAN` and `TEMP B-TREE` warnings (explicitly rejecting unsupported `analyze: true`)
+- [ ] Add additive `db/explain` RPC and normalized plan DTOs (`ExplainParams`, `ExplainResult`, `PlanNode`, `PlanBuffers`, `PlanWarning`) to `dbcore-protocol`, regenerate tracked TypeScript types, and add golden JSON fixtures
+- [ ] Execute `db/explain` inside `dbcore-engine` session actors with a bounded in-memory collector sink (never spilling huge ad-hoc output) and real server-side cancellation when LSP `$/cancelRequest` fires, honoring `confirmed` destructive/DML safety gates for `EXPLAIN ANALYZE`
+- [ ] Build the isolated `explain` multi-entry React webview (`ExplainPlanApp`, zero Glide Data Grid dependency, `retainContextWhenHidden: false`, theme-aware icons, `--vscode-*` tokens) with interactive plan tree, cost/time heat bars, estimate-vs-actual skew badges, node detail inspector, operator summary table, raw plan viewer/copy, and Estimate/Analyze/Cancel controls
+- [ ] Wire `DB Client: Explain Statement`, `DB Client: Explain Analyze Statement`, and `Explain` CodeLens in the extension with destructive confirmation for `EXPLAIN ANALYZE`, tab-close cancellation, strict message validation, unit tests, and Playwright smoke tests (`smoke-explain.mjs`) in CI
+- [ ] Verify end-to-end `db/explain` across SQLite (every CI run) and PostgreSQL 13–17, MySQL 8.4, and MariaDB 11.4 in Driver conformance CI
+
+### Milestone 4.2: ER diagram viewer
+
+Visualize tables, columns, primary keys, and foreign-key relationships for a database or schema in an interactive, read-only canvas tab.
+
+- [ ] Add additive `db/schemaGraph` RPC to `dbcore-protocol`, `dbcore-engine`, and `dbcored` running on the separate metadata connection to fetch tables, columns, primary keys, and foreign keys for a target database/schema in one bounded, cancellable request (avoiding N+1 per-table RPC round trips)
+- [ ] Build an isolated `er-diagram` multi-entry React webview (`ErDiagramApp`, zero Glide Data Grid dependency, `retainContextWhenHidden: false`) with deterministic layered graph layout, pan/zoom/fit controls, table search and neighborhood focus, column/PK/FK badges, cardinality markers, and export to SVG and Mermaid `erDiagram`
+- [ ] Wire `DB Client: Open ER Diagram` from database/schema/profile nodes in `ConnectionsView` with click-to-open Table Data View or Table Designer actions, strict message validation, unit tests, and Playwright smoke tests (`smoke-er-diagram.mjs`) in CI
+- [ ] Verify `db/schemaGraph` against multi-table FK schemas (including self-referential and composite foreign keys) on SQLite, PostgreSQL, and MySQL/MariaDB
+
+### Phase 4 exit gate
+
+Phase 4 is complete only when all of the following pass on a clean CI run:
+
+- Full Rust baseline (`cargo fmt --all -- --check`, `cargo clippy --locked --workspace --all-targets --all-features -- -D warnings`, `cargo test --locked --workspace --all-features`, `cargo deny check`) and zero TypeScript generated-type drift
+- Full TypeScript baseline (`check`, `typecheck`, `test`, `build`) across the extension and all multi-entry webview bundles, proving `explain` and `er-diagram` stay isolated from Glide Data Grid
+- Playwright smoke suites pass for `ExplainPlanApp` and `ErDiagramApp` in light, dark, and high-contrast themes
+- Real-database tests verify `db/explain` (including `EXPLAIN ANALYZE` on Postgres/MySQL/MariaDB and cancellation) and `db/schemaGraph` across SQLite, PostgreSQL, and MySQL/MariaDB
+
+---
+
+## Deferred backlog (v3+)
+
+Do not start any item below until user demand justifies the maintenance cost. Permanently keep 40-engine NoSQL/infra sprawl (Redis, MongoDB, Kafka, Docker, SFTP/SSH terminal) out of Quarry's relational core.
 
 | Candidate feature | Trigger to build | Prerequisites / guardrails |
 | --- | --- | --- |
-| ER diagram viewer | Users needing visual schema navigation across complex relational schemas | Read-only FK graph rendered from `db/describeTable` metadata first; keep graph layout library isolated in its own webview entrypoint |
 | Mock data generator | Dev/test users seeding tables visually | Stream generated rows in Rust via `JobManager`; explicit row cap and non-production guardrail |
 | SQL Server driver (`tiberius`) | Enterprise demand | Pure Rust; must pass the full driver conformance suite (including Phase 3 DML/DDL metadata) before shipping |
-| `EXPLAIN` / execution plan viewer | Performance-focused users | Engine-specific JSON plan parsing + dedicated webview visualizer |
 | Server-side cursor mode | Users exploring massive tables without full drain | Opt-in per query; clear UI warning for open transactions/locks |
 | Pluggable `CredentialProvider`s | Cloud / ops users | `.pgpass`, `~/.my.cnf`, AWS IAM / GCP / Azure token auth |
 | Advanced SSH (`~/.ssh/config`, `ProxyJump`, jump chains) | Multi-hop bastion users | Keep `known_hosts` pinning strict across every hop |
