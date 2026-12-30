@@ -11,6 +11,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+serde_json.workspace = true
 sqlparser = { version = "0.64.0", default-features = false, features = ["std"] }
 
 [dev-dependencies]

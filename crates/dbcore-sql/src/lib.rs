@@ -10,6 +10,7 @@ mod classify;
 mod ddl;
 mod dml;
 pub mod editor;
+mod explain;
 pub mod offsets;
 mod split;
 
@@ -23,5 +24,11 @@ pub use ddl::{
 };
 pub use dml::{
     PlannedDmlStatement, SqlValue, TableEditOperation, TableEditsPlan, plan_table_edits,
+};
+pub use explain::{
+    Error as ExplainError, ExecutionPlan, PlanBuffers, PlanDetail, PlanNode, PlanWarning,
+    PlanWarningSeverity, PreparedQuery as PreparedExplain, RawPlanFormat, SqliteExplainRow,
+    build_explain_sql, parse_mysql_analyze_tree, parse_mysql_explain_json,
+    parse_postgres_explain_json, parse_sqlite_explain_rows,
 };
 pub use split::{Dialect, StatementSpan, split_statements, statement_at};
