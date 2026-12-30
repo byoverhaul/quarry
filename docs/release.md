@@ -5,7 +5,7 @@ verifies platform-specific VSIX packages before publishing them.
 
 ## First Linux release
 
-[v0.1.1](https://github.com/rifkifajarramadhani/quarry/releases/tag/v0.1.1)
+[v0.1.1](https://github.com/byoverhaul/quarry/releases/tag/v0.1.1)
 published `linux-x64`, `linux-arm64`, and `alpine-x64` on 2026-12-03 to the
 [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=quarry-dev.quarry-db)
 and GitHub. For a Linux-only release, set the repository Actions variable

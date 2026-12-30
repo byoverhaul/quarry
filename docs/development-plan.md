@@ -283,14 +283,14 @@ Signing and publication are wired in [release.yml](../.github/workflows/release.
 - Public Marketplace and Open VSX releases run for 30 days with zero open data-loss or credential-leak bugs
 
 The Phase 2 feature work is in place. At `c5eeb6e`, the
-[Quarry CI run](https://github.com/rifkifajarramadhani/quarry/actions/runs/47048336994)
+[Quarry CI run](https://github.com/byoverhaul/quarry/actions/runs/47048336994)
 passed all seven VSIX build and startup checks, including the packaged Linux
 editor smoke test. The matching
-[driver conformance run](https://github.com/rifkifajarramadhani/quarry/actions/runs/47048336812)
+[driver conformance run](https://github.com/byoverhaul/quarry/actions/runs/47048336812)
 passed the database and OpenSSH suites. Clean-machine checks for a signed full
 release are still pending.
 
-[v0.1.1](https://github.com/rifkifajarramadhani/quarry/releases/tag/v0.1.1)
+[v0.1.1](https://github.com/byoverhaul/quarry/releases/tag/v0.1.1)
 shipped for Linux on the Marketplace and GitHub on 2026-12-03. The 30-day
 observation window starts when a full release is available on both registries.
 
