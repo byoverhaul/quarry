@@ -43,6 +43,10 @@ const PENDING_BYTE_LIMIT: usize = 4 * 1024 * 1024;
 const MAX_PROGRESS_CHECK_STRIDE: u64 = 64;
 const FAST_ROW_WINDOW: Duration = Duration::from_millis(5);
 const SEARCH_PATH_TIMEOUT: Duration = Duration::from_secs(1);
+/// Hard bounds for an in-memory `EXPLAIN` result collector so pathological
+/// plan output cannot exhaust memory.
+const MAX_EXPLAIN_ROWS: usize = 50_000;
+const MAX_EXPLAIN_BYTES: usize = 16 * 1024 * 1024;
 
 #[derive(Debug, Clone)]
 pub struct EngineConfig {
@@ -159,11 +163,19 @@ struct Shared {
     chunk_rows: usize,
 }
 
+#[derive(Debug, Clone)]
+pub struct ExplainRawOutput {
+    pub columns: Vec<ColumnMeta>,
+    pub rows: Vec<ResultRow>,
+}
+
 #[derive(Clone)]
 struct SessionHandle {
     commands: mpsc::Sender<Command>,
     control: Arc<SessionControl>,
     dialect: Dialect,
+    driver: DriverKind,
+    server_version: String,
     metadata: Arc<tokio::sync::Mutex<MetadataConnection>>,
 }
 
@@ -209,11 +221,19 @@ pub enum TransactionAction {
 enum Command {
     Transaction(TransactionAction, oneshot::Sender<Result<(), DbError>>),
     Execute(Job),
+    Explain(ExplainJob),
     ExecuteDmlBatch(
         Vec<ParameterizedStatement>,
         oneshot::Sender<Result<Vec<u64>, DbError>>,
     ),
     Close(oneshot::Sender<()>),
+}
+
+struct ExplainJob {
+    query_id: QueryId,
+    statement: Statement,
+    control: Arc<QueryControl>,
+    reply: oneshot::Sender<Result<ExplainRawOutput, DbError>>,
 }
 
 struct Job {
@@ -359,6 +379,8 @@ impl SessionManager {
                 commands,
                 control: control.clone(),
                 dialect: dialect_of(kind),
+                driver: kind,
+                server_version: info.server_version.clone(),
                 metadata: Arc::new(tokio::sync::Mutex::new(MetadataConnection {
                     config,
                     credentials,
@@ -543,6 +565,68 @@ impl SessionManager {
             .get(session_id)
             .map(|handle| handle.dialect)
             .ok_or_else(|| EngineError::SessionNotFound(session_id.to_string()))
+    }
+
+    /// Returns the driver kind, SQL dialect, and server version for a session.
+    pub fn session_metadata(
+        &self,
+        session_id: &SessionId,
+    ) -> Result<(DriverKind, Dialect, String), EngineError> {
+        lock(&self.shared.sessions)
+            .get(session_id)
+            .map(|handle| (handle.driver, handle.dialect, handle.server_version.clone()))
+            .ok_or_else(|| EngineError::SessionNotFound(session_id.to_string()))
+    }
+
+    /// Queues an `EXPLAIN` statement on the session actor and returns its
+    /// [`QueryId`] (for real server-side cancellation via [`Self::cancel_query`])
+    /// together with the channel delivering the collected rows.
+    pub fn start_explain(
+        &self,
+        session_id: &SessionId,
+        explain_sql: String,
+    ) -> Result<
+        (
+            QueryId,
+            oneshot::Receiver<Result<ExplainRawOutput, DbError>>,
+        ),
+        EngineError,
+    > {
+        let handle = lock(&self.shared.sessions)
+            .get(session_id)
+            .cloned()
+            .ok_or_else(|| EngineError::SessionNotFound(session_id.to_string()))?;
+        let query_id = QueryId::generate();
+        let control = Arc::new(QueryControl {
+            session: session_id.clone(),
+            cancelled: AtomicBool::new(false),
+        });
+        let (reply, received) = oneshot::channel();
+        let job = ExplainJob {
+            query_id: query_id.clone(),
+            statement: Statement::new(explain_sql),
+            control: control.clone(),
+            reply,
+        };
+        {
+            let closed = lock(&handle.control.closed);
+            if *closed || handle.control.closing.load(Ordering::SeqCst) {
+                return Err(EngineError::SessionNotFound(session_id.to_string()));
+            }
+            lock(&self.shared.queries).insert(query_id.clone(), control);
+            if let Err(error) = handle.commands.try_send(Command::Explain(job)) {
+                lock(&self.shared.queries).remove(&query_id);
+                return Err(match error {
+                    mpsc::error::TrySendError::Full(_) => {
+                        EngineError::InvalidRequest("the session queue is full".into())
+                    }
+                    mpsc::error::TrySendError::Closed(_) => {
+                        EngineError::SessionNotFound(session_id.to_string())
+                    }
+                });
+            }
+        }
+        Ok((query_id, received))
     }
 
     /// Cancels the running query, skips queued ones, and closes the session.
@@ -821,6 +905,37 @@ async fn run_session(
                     break None;
                 }
             }
+            Command::Explain(job) => {
+                let query_id = job.query_id.clone();
+                let outcome = AssertUnwindSafe(run_explain(
+                    conn.as_mut(),
+                    &job.query_id,
+                    &job.statement,
+                    &job.control,
+                    &control,
+                ))
+                .catch_unwind()
+                .await;
+                lock(&shared.queries).remove(&query_id);
+                match outcome {
+                    Ok(result) => {
+                        let lost = result
+                            .as_ref()
+                            .is_err_and(|error| error.code == ErrorCode::SessionLost);
+                        let _ = job.reply.send(result);
+                        if lost {
+                            break None;
+                        }
+                    }
+                    Err(_) => {
+                        *control.running.lock().await = None;
+                        let _ = job.reply.send(Err(DbError::session_lost(
+                            "EXPLAIN failed unexpectedly; reconnect to continue",
+                        )));
+                        break None;
+                    }
+                }
+            }
             Command::Transaction(action, reply) => {
                 let result = AssertUnwindSafe(run_transaction(conn.as_mut(), action, &control))
                     .catch_unwind()
@@ -880,6 +995,12 @@ async fn run_session(
                 lock(&shared.queries).remove(&job.query_id);
                 drained_jobs.push(job.query_id);
             }
+            Command::Explain(job) => {
+                lock(&shared.queries).remove(&job.query_id);
+                let _ = job
+                    .reply
+                    .send(Err(DbError::session_lost("the session was closed")));
+            }
             Command::Transaction(_, _) | Command::ExecuteDmlBatch(_, _) => {}
             Command::Close(done) => extra_close.push(done),
         }
@@ -919,6 +1040,90 @@ async fn run_session(
     }
     for done in extra_close {
         let _ = done.send(());
+    }
+}
+
+async fn run_explain(
+    conn: &mut dyn DbConnection,
+    query_id: &QueryId,
+    statement: &Statement,
+    query_control: &QueryControl,
+    session_control: &SessionControl,
+) -> Result<ExplainRawOutput, DbError> {
+    if session_control.closing.load(Ordering::SeqCst) {
+        return Err(DbError::session_lost("the session was closed"));
+    }
+    if query_control.cancelled.load(Ordering::SeqCst) {
+        return Err(DbError::cancelled());
+    }
+    let cancel = conn.cancel_handle();
+    {
+        let mut running = session_control.running.lock().await;
+        if query_control.cancelled.load(Ordering::SeqCst) {
+            return Err(DbError::cancelled());
+        }
+        *running = Some(RunningQuery {
+            id: query_id.clone(),
+            cancel,
+        });
+    }
+    let mut sink = BoundedMemorySink {
+        cancelled: &query_control.cancelled,
+        columns: Vec::new(),
+        rows: Vec::new(),
+        bytes: 0,
+        cap_reached: false,
+    };
+    let outcome = conn.execute_query(statement, &mut sink).await;
+    *session_control.running.lock().await = None;
+
+    if query_control.cancelled.load(Ordering::SeqCst) {
+        return Err(DbError::cancelled());
+    }
+    if sink.cap_reached {
+        return Err(DbError::internal(
+            "execution plan output exceeded the 16 MiB size limit",
+        ));
+    }
+    outcome?;
+    Ok(ExplainRawOutput {
+        columns: sink.columns,
+        rows: sink.rows,
+    })
+}
+
+struct BoundedMemorySink<'a> {
+    cancelled: &'a AtomicBool,
+    columns: Vec<ColumnMeta>,
+    rows: Vec<ResultRow>,
+    bytes: usize,
+    cap_reached: bool,
+}
+
+#[async_trait]
+impl RowSink for BoundedMemorySink<'_> {
+    async fn columns(&mut self, columns: Vec<ColumnMeta>) -> Result<(), SinkError> {
+        if self.cancelled.load(Ordering::SeqCst) {
+            return Err(SinkError::Cancelled);
+        }
+        self.columns = columns;
+        Ok(())
+    }
+
+    async fn row(&mut self, row: ResultRow) -> Result<(), SinkError> {
+        if self.cancelled.load(Ordering::SeqCst) {
+            return Err(SinkError::Cancelled);
+        }
+        let row_bytes: usize = row.iter().map(dbcore_domain::CellValue::approx_size).sum();
+        if self.rows.len() >= MAX_EXPLAIN_ROWS
+            || self.bytes.saturating_add(row_bytes) > MAX_EXPLAIN_BYTES
+        {
+            self.cap_reached = true;
+            return Err(SinkError::CapReached);
+        }
+        self.bytes = self.bytes.saturating_add(row_bytes);
+        self.rows.push(row);
+        Ok(())
     }
 }
 

@@ -23,7 +23,7 @@ pub use result_store::{
     ResultStore, StoreConfig,
 };
 pub use session::{
-    EngineConfig, ExecTarget, ExecuteAccepted, PreparedExecution, SessionInfo, SessionManager,
-    TestConnectionInfo, TransactionAction, dialect_of,
+    EngineConfig, ExecTarget, ExecuteAccepted, ExplainRawOutput, PreparedExecution, SessionInfo,
+    SessionManager, TestConnectionInfo, TransactionAction, dialect_of,
 };
 pub use spill::remove_stale as remove_stale_spill;

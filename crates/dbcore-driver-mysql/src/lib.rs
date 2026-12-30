@@ -161,12 +161,22 @@ impl DatabaseDriver for MysqlDriver {
                 .await
                 .map_err(|error| map_error(error, true, credentials.password()))?;
         }
+        let server_version = conn
+            .query_first::<String, _>("SELECT VERSION()")
+            .await
+            .ok()
+            .flatten()
+            .unwrap_or_else(|| {
+                let (major, minor, patch) = conn.server_version();
+                format!("{major}.{minor}.{patch}")
+            });
         Ok(Box::new(MysqlConnection {
             conn: Some(conn),
             opts,
             credentials,
             pending: None,
             tls_active,
+            server_version,
         }))
     }
 }
@@ -177,6 +187,7 @@ struct MysqlConnection {
     credentials: Credentials,
     pending: Option<Arc<MysqlCancelHandle>>,
     tls_active: bool,
+    server_version: String,
 }
 
 impl fmt::Debug for MysqlConnection {
@@ -317,10 +328,7 @@ impl DbConnection for MysqlConnection {
     }
 
     fn server_version(&self) -> String {
-        self.conn.as_ref().map_or_else(String::new, |conn| {
-            let (major, minor, patch) = conn.server_version();
-            format!("{major}.{minor}.{patch}")
-        })
+        self.server_version.clone()
     }
 
     fn is_tls_active(&self) -> bool {

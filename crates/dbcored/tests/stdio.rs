@@ -2062,6 +2062,43 @@ fn network_table_workspace(driver: &str, env: &str) {
         ])
     );
 
+    // Phase 4: db/explain estimate, analyze, and destructive confirmation gate.
+    let estimated = core.result(
+        "db/explain",
+        json!({
+            "sessionId": session,
+            "sql": "SELECT * FROM quarry_p3_accounts WHERE code = 'A1'",
+            "analyze": false
+        }),
+    );
+    assert_eq!(estimated["analyzed"], false, "{estimated}");
+    assert!(estimated["root"]["operator"].is_string(), "{estimated}");
+    assert!(!estimated["rawPlan"].as_str().unwrap_or("").is_empty());
+
+    let analyzed = core.result(
+        "db/explain",
+        json!({
+            "sessionId": session,
+            "sql": "SELECT * FROM quarry_p3_accounts WHERE code = 'A1'",
+            "analyze": true
+        }),
+    );
+    assert_eq!(analyzed["analyzed"], true, "{analyzed}");
+    assert!(analyzed["root"]["operator"].is_string(), "{analyzed}");
+
+    assert_eq!(
+        core.error_code(
+            "db/explain",
+            json!({
+                "sessionId": session,
+                "sql": "DELETE FROM quarry_p3_accounts WHERE code = 'NO_SUCH_CODE'",
+                "analyze": true,
+                "confirmDestructive": true
+            })
+        ),
+        "CONFIRMATION_REQUIRED"
+    );
+
     for table in ["quarry_p3_import", "quarry_p3_accounts", "quarry_p3_nopk"] {
         query_rows(&mut core, &session, &format!("DROP TABLE {table}"));
     }
@@ -2557,4 +2594,115 @@ fn postgres_backup_restore_verify_full_over_ssh() {
         !stderr.contains("disposable"),
         "database secret leaked to stderr"
     );
+}
+
+#[test]
+fn sqlite_explain_parses_plan_resolves_cursor_and_enforces_guards() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let db_path = dir.path().join("explain.db");
+    let mut core = Core::spawn();
+    core.initialize();
+
+    let session = core.result(
+        "db/connect",
+        json!({
+            "profileId": "sqlite-explain",
+            "config": { "driver": "sqlite", "path": db_path, "createIfMissing": true }
+        }),
+    )["sessionId"]
+        .as_str()
+        .expect("sessionId")
+        .to_owned();
+
+    query_rows(
+        &mut core,
+        &session,
+        "CREATE TABLE customers (id INTEGER PRIMARY KEY, email TEXT NOT NULL);
+         CREATE INDEX idx_customers_email ON customers(email);
+         CREATE TABLE orders (id INTEGER PRIMARY KEY, customer_id INTEGER, total INTEGER);
+         INSERT INTO customers VALUES (1, 'ada@example.test');
+         INSERT INTO orders VALUES (1, 1, 42);",
+    );
+
+    let plan = core.result(
+        "db/explain",
+        json!({
+            "sessionId": session,
+            "sql": "SELECT o.id, c.email FROM orders o JOIN customers c ON c.id = o.customer_id ORDER BY o.total DESC"
+        }),
+    );
+    assert_eq!(plan["driver"], "sqlite");
+    assert_eq!(plan["analyzed"], false);
+    assert_eq!(plan["rawFormat"], "text");
+    assert!(
+        plan["explainSql"]
+            .as_str()
+            .is_some_and(|s| s.starts_with("EXPLAIN QUERY PLAN SELECT")),
+        "{plan}"
+    );
+    let warnings = plan["warnings"].as_array().expect("warnings");
+    assert!(
+        warnings.iter().any(|w| w["code"] == "SEQ_SCAN"),
+        "expected full scan warning on orders: {plan}"
+    );
+    assert!(
+        warnings.iter().any(|w| w["code"] == "TEMP_BTREE"),
+        "expected temp b-tree warning for ORDER BY: {plan}"
+    );
+
+    // Cursor resolution picks the second statement without smuggling the first.
+    let script = "SELECT 1;\nSELECT * FROM customers WHERE email = 'ada@example.test';";
+    let cursor_plan = core.result(
+        "db/explain",
+        json!({
+            "sessionId": session,
+            "sql": script,
+            "cursorOffset": 14
+        }),
+    );
+    assert_eq!(
+        cursor_plan["statement"],
+        "SELECT * FROM customers WHERE email = 'ada@example.test'"
+    );
+    assert_eq!(cursor_plan["root"]["operator"], "SEARCH");
+    assert_eq!(cursor_plan["root"]["index"], "idx_customers_email");
+
+    // Multi-statement without cursorOffset is rejected (prevents smuggling).
+    assert_eq!(
+        core.error_code(
+            "db/explain",
+            json!({
+                "sessionId": session,
+                "sql": "SELECT 1; DROP TABLE orders"
+            })
+        ),
+        "INVALID_PARAMS"
+    );
+
+    // Already-explained SQL and unsupported SQLite analyze are rejected cleanly.
+    assert_eq!(
+        core.error_code(
+            "db/explain",
+            json!({
+                "sessionId": session,
+                "sql": "EXPLAIN QUERY PLAN SELECT 1"
+            })
+        ),
+        "INVALID_PARAMS"
+    );
+    assert_eq!(
+        core.error_code(
+            "db/explain",
+            json!({
+                "sessionId": session,
+                "sql": "SELECT 1",
+                "analyze": true
+            })
+        ),
+        "INVALID_PARAMS"
+    );
+
+    core.call("shutdown", Value::Null);
+    core.notify("exit", Value::Null);
+    assert_eq!(core.finish().0, 0);
 }

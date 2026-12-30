@@ -1063,12 +1063,29 @@ fn parse_sqlite_detail(detail: &str) -> PlanNode {
     let mut index = None;
     let mut condition = None;
 
+    let mut details = vec![PlanDetail {
+        key: "Detail".into(),
+        value: trimmed.to_owned(),
+    }];
+
     if let Some(rest) = trimmed.strip_prefix("SCAN ") {
         operator = "SCAN".into();
-        parse_sqlite_scan_rest(rest, &mut relation, &mut index, &mut condition);
+        parse_sqlite_scan_rest(
+            rest,
+            &mut relation,
+            &mut index,
+            &mut condition,
+            &mut details,
+        );
     } else if let Some(rest) = trimmed.strip_prefix("SEARCH ") {
         operator = "SEARCH".into();
-        parse_sqlite_scan_rest(rest, &mut relation, &mut index, &mut condition);
+        parse_sqlite_scan_rest(
+            rest,
+            &mut relation,
+            &mut index,
+            &mut condition,
+            &mut details,
+        );
     } else if let Some(rest) = trimmed.strip_prefix("USE TEMP B-TREE FOR ") {
         operator = "USE TEMP B-TREE".into();
         condition = Some(rest.to_owned());
@@ -1087,10 +1104,7 @@ fn parse_sqlite_detail(detail: &str) -> PlanNode {
         relation,
         index,
         condition,
-        details: vec![PlanDetail {
-            key: "Detail".into(),
-            value: trimmed.to_owned(),
-        }],
+        details,
         ..PlanNode::default()
     }
 }
@@ -1100,18 +1114,30 @@ fn parse_sqlite_scan_rest(
     relation: &mut Option<String>,
     index: &mut Option<String>,
     condition: &mut Option<String>,
+    details: &mut Vec<PlanDetail>,
 ) {
     let mut head = rest;
     if let Some((before_using, after_using)) = rest.split_once(" USING ") {
         head = before_using;
-        if let Some((idx_part, paren_part)) = after_using.split_once('(') {
-            let idx = idx_part.trim();
-            if !idx.is_empty() {
-                *index = Some(idx.to_owned());
-            }
+        let idx_raw = if let Some((idx_part, paren_part)) = after_using.split_once('(') {
             *condition = Some(format!("({paren_part}"));
+            idx_part.trim()
         } else {
-            *index = Some(after_using.trim().to_owned());
+            after_using.trim()
+        };
+        let normalized_idx = if let Some(name) = idx_raw.strip_prefix("COVERING INDEX ") {
+            details.push(PlanDetail {
+                key: "Covering Index".into(),
+                value: "true".into(),
+            });
+            name.trim()
+        } else if let Some(name) = idx_raw.strip_prefix("INDEX ") {
+            name.trim()
+        } else {
+            idx_raw
+        };
+        if !normalized_idx.is_empty() {
+            *index = Some(normalized_idx.to_owned());
         }
     } else if let Some((before_paren, paren_part)) = rest.split_once('(') {
         head = before_paren;

@@ -270,6 +270,51 @@ impl Server {
             return Flow::Continue;
         }
 
+        if method == methods::EXPLAIN {
+            let (sender, receiver) = oneshot::channel();
+            {
+                let mut requests = self
+                    .cancel_requests
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner);
+                if requests.contains_key(&id) {
+                    self.out.respond(
+                        id,
+                        Err(RpcError::invalid_params("duplicate cancellable request ID")),
+                    );
+                    return Flow::Continue;
+                }
+                requests.insert(id.clone(), Some(sender));
+            }
+            let server = self.clone();
+            tokio::spawn(async move {
+                let started = Instant::now();
+                let outcome = AssertUnwindSafe(server.handle_explain(params, receiver))
+                    .catch_unwind()
+                    .await;
+                server
+                    .cancel_requests
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .remove(&id);
+                let result = outcome.unwrap_or_else(|_| {
+                    tracing::error!(method = methods::EXPLAIN, "explain handler panicked");
+                    Err(RpcError::internal(
+                        "the core failed while explaining the statement",
+                    ))
+                });
+                let level_ok = result.is_ok();
+                server.out.respond(id, result);
+                tracing::debug!(
+                    method = methods::EXPLAIN,
+                    ok = level_ok,
+                    elapsed_us = u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX),
+                    "request handled"
+                );
+            });
+            return Flow::Continue;
+        }
+
         if method == methods::BROWSE_TABLE {
             let server = self.clone();
             tokio::spawn(async move {
@@ -831,6 +876,72 @@ impl Server {
             statements,
         })?;
         Ok((response, execution))
+    }
+
+    async fn handle_explain(
+        &self,
+        params: Option<Value>,
+        mut cancellation: oneshot::Receiver<()>,
+    ) -> Result<Value, RpcError> {
+        let p: wire::ExplainParams = parse(params)?;
+        let session_id = SessionId::from(p.session_id);
+        let core = self.core()?;
+        let (driver, dialect, server_version) = core.engine.session_metadata(&session_id)?;
+        let target_sql = match p.cursor_offset {
+            None => p.sql.as_str(),
+            Some(offset) => {
+                let byte_offset = usize::try_from(offset)
+                    .ok()
+                    .and_then(|o| utf16_to_byte(&p.sql, o))
+                    .ok_or_else(|| RpcError::invalid_params("cursorOffset is outside the text"))?;
+                let span = dbcore_sql::statement_at(&p.sql, byte_offset, dialect)
+                    .ok_or_else(|| RpcError::invalid_params("there is no statement to explain"))?;
+                &p.sql[span.range]
+            }
+        };
+        let analyze = p.analyze == Some(true);
+        let built = dbcore_sql::build_explain_sql(target_sql, dialect, analyze, &server_version)
+            .map_err(|err| RpcError::invalid_params(err.to_string()))?;
+
+        if built.requires_confirmation
+            && p.confirm_destructive == Some(true)
+            && p.confirmed != Some(true)
+        {
+            return Err(RpcError::new(
+                rpc_codes::SERVER_ERROR,
+                ErrorCode::ConfirmationRequired,
+                "EXPLAIN ANALYZE executes this statement and may modify data; confirm to run it",
+            ));
+        }
+
+        let (query_id, mut received) = core
+            .engine
+            .start_explain(&session_id, built.explain_sql.clone())?;
+
+        let raw_output = tokio::select! {
+            biased;
+            _ = &mut cancellation => {
+                let _ = core.engine.cancel_query(&query_id).await;
+                return Err(RpcError::from(dbcore_engine::EngineError::from(
+                    dbcore_domain::DbError::cancelled(),
+                )));
+            }
+            outcome = &mut received => {
+                outcome
+                    .map_err(|_| RpcError::from(dbcore_engine::EngineError::SessionNotFound(
+                        session_id.to_string(),
+                    )))?
+                    .map_err(dbcore_engine::EngineError::from)?
+            }
+        };
+
+        let plan = parse_explain_output(driver, &built, &raw_output)?;
+        to_value(&convert::execution_plan(
+            driver,
+            built.statement,
+            built.explain_sql,
+            plan,
+        ))
     }
 
     async fn prepare_browse_table(
@@ -1671,6 +1782,90 @@ fn convert_ddl_operation(op: wire::DdlOperation) -> dbcore_sql::DdlOperationSpec
         wire::DdlOperation::DropSchema { name, if_exists } => {
             dbcore_sql::DdlOperationSpec::DropSchema { name, if_exists }
         }
+    }
+}
+
+fn parse_explain_output(
+    driver: dbcore_domain::DriverKind,
+    built: &dbcore_sql::PreparedExplain,
+    raw_output: &dbcore_engine::ExplainRawOutput,
+) -> Result<dbcore_sql::ExecutionPlan, RpcError> {
+    match driver {
+        dbcore_domain::DriverKind::Postgres => {
+            let text = collect_first_column_text(raw_output);
+            dbcore_sql::parse_postgres_explain_json(&text, built.analyze)
+                .map_err(|err| RpcError::internal(err.to_string()))
+        }
+        dbcore_domain::DriverKind::Mysql => {
+            let text = collect_first_column_text(raw_output);
+            match built.raw_format {
+                dbcore_sql::RawPlanFormat::Json => {
+                    dbcore_sql::parse_mysql_explain_json(&text, built.analyze)
+                }
+                dbcore_sql::RawPlanFormat::Tree | dbcore_sql::RawPlanFormat::Text => {
+                    dbcore_sql::parse_mysql_analyze_tree(&text)
+                }
+            }
+            .map_err(|err| RpcError::internal(err.to_string()))
+        }
+        dbcore_domain::DriverKind::Sqlite => {
+            let rows: Vec<dbcore_sql::SqliteExplainRow> = raw_output
+                .rows
+                .iter()
+                .enumerate()
+                .map(|(index, row)| {
+                    let id = row
+                        .first()
+                        .and_then(cell_to_i64)
+                        .unwrap_or_else(|| i64::try_from(index + 1).unwrap_or(i64::MAX));
+                    let parent = row.get(1).and_then(cell_to_i64).unwrap_or(0);
+                    let detail = row
+                        .get(3)
+                        .or_else(|| row.last())
+                        .and_then(cell_to_text)
+                        .unwrap_or_default();
+                    dbcore_sql::SqliteExplainRow { id, parent, detail }
+                })
+                .collect();
+            dbcore_sql::parse_sqlite_explain_rows(&rows)
+                .map_err(|err| RpcError::internal(err.to_string()))
+        }
+    }
+}
+
+fn collect_first_column_text(raw_output: &dbcore_engine::ExplainRawOutput) -> String {
+    let mut parts = Vec::with_capacity(raw_output.rows.len());
+    for row in &raw_output.rows {
+        if let Some(text) = row.first().and_then(cell_to_text) {
+            parts.push(text);
+        }
+    }
+    parts.join("\n")
+}
+
+fn cell_to_text(cell: &dbcore_domain::CellValue) -> Option<String> {
+    match cell {
+        dbcore_domain::CellValue::Null => None,
+        dbcore_domain::CellValue::Text(s)
+        | dbcore_domain::CellValue::Json(s)
+        | dbcore_domain::CellValue::Decimal(s) => Some(s.clone()),
+        dbcore_domain::CellValue::Int(n) => Some(n.to_string()),
+        dbcore_domain::CellValue::Float(f) => Some(f.to_string()),
+        dbcore_domain::CellValue::Bool(b) => Some(b.to_string()),
+        dbcore_domain::CellValue::Bytes(bytes) => Some(String::from_utf8_lossy(bytes).into_owned()),
+        dbcore_domain::CellValue::Uuid(u) => Some(u.to_string()),
+        dbcore_domain::CellValue::Other(other) => Some(other.text.clone()),
+        _ => None,
+    }
+}
+
+fn cell_to_i64(cell: &dbcore_domain::CellValue) -> Option<i64> {
+    match cell {
+        dbcore_domain::CellValue::Int(n) => Some(*n),
+        dbcore_domain::CellValue::Text(s) | dbcore_domain::CellValue::Decimal(s) => {
+            s.parse::<i64>().ok()
+        }
+        _ => None,
     }
 }
 

@@ -735,3 +735,27 @@ async fn edit_batches_roll_back_when_a_keyed_row_is_missing() {
         ["BEGIN", "matched 1", "matched 0", "ROLLBACK"]
     );
 }
+
+#[tokio::test]
+async fn explain_cancels_via_driver_cancel_handle() {
+    let h = harness(EngineConfig::default());
+    let session = connect(&h).await;
+    let (query_id, rx) = h
+        .manager
+        .start_explain(&session, "block".into())
+        .expect("start_explain");
+    // Give the session actor a moment to register the running CancelHandle.
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    h.manager.cancel_query(&query_id).await.expect("cancel");
+
+    let outcome = tokio::time::timeout(Duration::from_secs(2), rx)
+        .await
+        .expect("explain did not finish after cancel")
+        .expect("channel");
+    let err = outcome.expect_err("expected cancelled error");
+    assert_eq!(err.code, ErrorCode::Cancelled);
+    assert!(
+        h.driver.cancels.load(std::sync::atomic::Ordering::SeqCst) >= 1,
+        "driver cancel handle should be invoked"
+    );
+}

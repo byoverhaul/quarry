@@ -197,3 +197,81 @@ pub fn schema_node(node: dbcore_domain::SchemaNode) -> wire::SchemaNode {
         has_children: node.has_children,
     }
 }
+
+pub fn execution_plan(
+    driver: dbcore_domain::DriverKind,
+    statement: String,
+    explain_sql: String,
+    plan: dbcore_sql::ExecutionPlan,
+) -> wire::ExplainResult {
+    wire::ExplainResult {
+        driver: driver_name(driver),
+        analyzed: plan.analyzed,
+        statement,
+        explain_sql,
+        planning_time_ms: plan.planning_time_ms,
+        execution_time_ms: plan.execution_time_ms,
+        total_cost: plan.total_cost,
+        total_actual_time_ms: plan.total_actual_time_ms,
+        root: plan_node(plan.root),
+        warnings: plan.warnings.into_iter().map(plan_warning).collect(),
+        raw_format: match plan.raw_format {
+            dbcore_sql::RawPlanFormat::Json => wire::RawPlanFormat::Json,
+            dbcore_sql::RawPlanFormat::Tree => wire::RawPlanFormat::Tree,
+            dbcore_sql::RawPlanFormat::Text => wire::RawPlanFormat::Text,
+        },
+        raw_plan: plan.raw_plan,
+    }
+}
+
+fn plan_node(node: dbcore_sql::PlanNode) -> wire::PlanNode {
+    wire::PlanNode {
+        id: node.id,
+        operator: node.operator,
+        relation: node.relation,
+        index: node.index,
+        join_type: node.join_type,
+        startup_cost: node.startup_cost,
+        total_cost: node.total_cost,
+        cost_share_pct: node.cost_share_pct,
+        estimated_rows: node.estimated_rows,
+        actual_rows: node.actual_rows,
+        actual_loops: node.actual_loops,
+        actual_startup_ms: node.actual_startup_ms,
+        actual_total_ms: node.actual_total_ms,
+        self_time_ms: node.self_time_ms,
+        time_share_pct: node.time_share_pct,
+        filter: node.filter,
+        condition: node.condition,
+        buffers: node.buffers.map(|b| wire::PlanBuffers {
+            shared_hit: b.shared_hit,
+            shared_read: b.shared_read,
+            shared_dirtied: b.shared_dirtied,
+            shared_written: b.shared_written,
+            temp_read: b.temp_read,
+            temp_written: b.temp_written,
+        }),
+        details: node
+            .details
+            .into_iter()
+            .map(|d| wire::PlanDetail {
+                key: d.key,
+                value: d.value,
+            })
+            .collect(),
+        children: node.children.into_iter().map(plan_node).collect(),
+    }
+}
+
+fn plan_warning(warning: dbcore_sql::PlanWarning) -> wire::PlanWarning {
+    wire::PlanWarning {
+        severity: match warning.severity {
+            dbcore_sql::PlanWarningSeverity::Info => wire::PlanWarningSeverity::Info,
+            dbcore_sql::PlanWarningSeverity::Warning => wire::PlanWarningSeverity::Warning,
+            dbcore_sql::PlanWarningSeverity::Critical => wire::PlanWarningSeverity::Critical,
+        },
+        node_id: warning.node_id,
+        code: warning.code,
+        message: warning.message,
+    }
+}
