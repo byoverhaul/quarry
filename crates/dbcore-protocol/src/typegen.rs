@@ -11,13 +11,14 @@ use crate::{
     ApplyTableEditsParams, ApplyTableEditsResult, BrowseTableParams, BrowseTableResult,
     CancelJobParams, CancelParams, ConnectParams, ConnectResult, DescribeTableParams,
     DescribeTableResult, DisconnectParams, DisposeResultParams, EmptyResult, ErrorData,
-    ExecuteParams, ExecuteResult, ExportParams, ExportResult, FetchCellParams, FetchCellResult,
-    FetchRowsParams, FetchRowsResult, ImportDataParams, InitializationOptions, InitializeResult,
-    IntrospectParams, JobEvent, JobEventParams, MAX_CELL_BYTES, MAX_PAGE_LIMIT, PROTOCOL_VERSION,
-    PlanTableDdlParams, PlanTableDdlResult, PlanTableEditsParams, PlanTableEditsResult,
-    PreviewImportParams, PreviewImportResult, QueryError, QueryEvent, QueryEventParams, SchemaNode,
-    SplitParams, StartBackupParams, StartJobResult, StartRestoreParams, TestConnectionParams,
-    TestConnectionResult, TransactionParams, methods,
+    ExecuteParams, ExecuteResult, ExplainParams, ExplainResult, ExportParams, ExportResult,
+    FetchCellParams, FetchCellResult, FetchRowsParams, FetchRowsResult, ImportDataParams,
+    InitializationOptions, InitializeResult, IntrospectParams, JobEvent, JobEventParams,
+    MAX_CELL_BYTES, MAX_PAGE_LIMIT, PROTOCOL_VERSION, PlanTableDdlParams, PlanTableDdlResult,
+    PlanTableEditsParams, PlanTableEditsResult, PreviewImportParams, PreviewImportResult,
+    QueryError, QueryEvent, QueryEventParams, SchemaNode, SplitParams, StartBackupParams,
+    StartJobResult, StartRestoreParams, TestConnectionParams, TestConnectionResult,
+    TransactionParams, methods,
 };
 
 const HEADER: &str =
@@ -95,6 +96,8 @@ fn export_all(cfg: &Config) -> Result<(), ts_rs::ExportError> {
     crate::SessionLostParams::export_all(cfg)?;
     EmptyResult::export_all(cfg)?;
     ExecuteParams::export_all(cfg)?;
+    ExplainParams::export_all(cfg)?;
+    ExplainResult::export_all(cfg)?;
     BrowseTableParams::export_all(cfg)?;
     BrowseTableResult::export_all(cfg)?;
     PlanTableEditsParams::export_all(cfg)?;
@@ -145,6 +148,7 @@ fn constants_ts() -> String {
         ("describeTable", methods::DESCRIBE_TABLE),
         ("planTableDdl", methods::PLAN_TABLE_DDL),
         ("execute", methods::EXECUTE),
+        ("explain", methods::EXPLAIN),
         ("browseTable", methods::BROWSE_TABLE),
         ("planTableEdits", methods::PLAN_TABLE_EDITS),
         ("applyTableEdits", methods::APPLY_TABLE_EDITS),

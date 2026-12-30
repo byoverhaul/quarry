@@ -1,0 +1,7 @@
+{
+  "analyze": true,
+  "confirmDestructive": true,
+  "cursorOffset": 0,
+  "sessionId": "s-1",
+  "sql": "SELECT * FROM users WHERE id = 1"
+}

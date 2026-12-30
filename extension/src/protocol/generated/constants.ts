@@ -13,6 +13,7 @@ export const Methods = {
   describeTable: "db/describeTable",
   planTableDdl: "db/planTableDdl",
   execute: "db/execute",
+  explain: "db/explain",
   browseTable: "db/browseTable",
   planTableEdits: "db/planTableEdits",
   applyTableEdits: "db/applyTableEdits",

@@ -11,14 +11,16 @@ use dbcore_protocol::{
     BrowseTableResult, CancelJobParams, CancelParams, Capabilities, Cell, Column, ColumnValuePair,
     ConnectConfig, ConnectParams, ConnectResult, DdlColumnSpec, DdlOperation, DescribeTableParams,
     DescribeTableResult, DriverName, EditValue, ErrorCode, ErrorData, ExecuteParams, ExecuteResult,
-    ExportFormat, ExportOptions, ExportParams, FetchCellParams, FetchCellResult, FetchRowsParams,
-    FetchRowsResult, FilterOperator, FullCell, ImportColumnMapping, ImportDataParams, ImportFormat,
-    ImportOptions, InitializeParams, InitializeResult, JobEvent, JobEventParams,
-    LspServerCapabilities, NetworkConnectConfig, Notice, NoticeSeverity, PlanTableDdlParams,
-    PlanTableDdlResult, PlanTableEditsParams, PlanTableEditsResult, PreviewImportParams,
-    PreviewImportResult, QueryError, QueryEvent, QueryEventParams, ServerInfo, StartJobResult,
-    StatementKind, TableColumnMeta, TableEdit, TableEditSummary, TableFilter, TableSort,
-    TestConnectionParams, TestConnectionResult, TextRange, TlsMode, TlsSettings, TruncatedText,
+    ExplainParams, ExplainResult, ExportFormat, ExportOptions, ExportParams, FetchCellParams,
+    FetchCellResult, FetchRowsParams, FetchRowsResult, FilterOperator, FullCell,
+    ImportColumnMapping, ImportDataParams, ImportFormat, ImportOptions, InitializeParams,
+    InitializeResult, JobEvent, JobEventParams, LspServerCapabilities, NetworkConnectConfig,
+    Notice, NoticeSeverity, PlanBuffers, PlanDetail, PlanNode, PlanTableDdlParams,
+    PlanTableDdlResult, PlanTableEditsParams, PlanTableEditsResult, PlanWarning,
+    PlanWarningSeverity, PreviewImportParams, PreviewImportResult, QueryError, QueryEvent,
+    QueryEventParams, RawPlanFormat, ServerInfo, StartJobResult, StatementKind, TableColumnMeta,
+    TableEdit, TableEditSummary, TableFilter, TableSort, TestConnectionParams,
+    TestConnectionResult, TextRange, TlsMode, TlsSettings, TruncatedText,
 };
 use secrecy::ExposeSecret;
 use serde::Serialize;
@@ -659,6 +661,76 @@ fn export_import_and_jobs() {
                 target_path: None,
                 message: Some("Imported 1200 rows".into()),
             },
+        },
+    );
+}
+
+#[test]
+fn explain_plan() {
+    assert_golden(
+        "explain_params",
+        &ExplainParams {
+            session_id: "s-1".into(),
+            sql: "SELECT * FROM users WHERE id = 1".into(),
+            cursor_offset: Some(0),
+            analyze: Some(true),
+            confirm_destructive: Some(true),
+            confirmed: None,
+        },
+    );
+    assert_golden(
+        "explain_result",
+        &ExplainResult {
+            driver: DriverName::Postgres,
+            analyzed: true,
+            statement: "SELECT * FROM users WHERE id = 1".into(),
+            explain_sql:
+                "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON, VERBOSE) SELECT * FROM users WHERE id = 1"
+                    .into(),
+            planning_time_ms: Some(0.25),
+            execution_time_ms: Some(1.5),
+            total_cost: Some(8.27),
+            total_actual_time_ms: Some(1.5),
+            root: PlanNode {
+                id: "n0".into(),
+                operator: "Index Scan".into(),
+                relation: Some("users".into()),
+                index: Some("users_pkey".into()),
+                join_type: None,
+                startup_cost: Some(0.15),
+                total_cost: Some(8.27),
+                cost_share_pct: Some(100.0),
+                estimated_rows: Some(1.0),
+                actual_rows: Some(1.0),
+                actual_loops: Some(1.0),
+                actual_startup_ms: Some(0.02),
+                actual_total_ms: Some(0.03),
+                self_time_ms: Some(0.03),
+                time_share_pct: Some(2.0),
+                filter: None,
+                condition: Some("(id = 1)".into()),
+                buffers: Some(PlanBuffers {
+                    shared_hit: Some(3),
+                    shared_read: None,
+                    shared_dirtied: None,
+                    shared_written: None,
+                    temp_read: None,
+                    temp_written: None,
+                }),
+                details: vec![PlanDetail {
+                    key: "Schema".into(),
+                    value: "public".into(),
+                }],
+                children: vec![],
+            },
+            warnings: vec![PlanWarning {
+                severity: PlanWarningSeverity::Info,
+                node_id: Some("n0".into()),
+                code: "SAMPLE".into(),
+                message: "Sample insight".into(),
+            }],
+            raw_format: RawPlanFormat::Json,
+            raw_plan: "[{\"Plan\":{\"Node Type\":\"Index Scan\"}}]".into(),
         },
     );
 }

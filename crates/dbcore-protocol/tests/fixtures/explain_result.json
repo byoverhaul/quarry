@@ -1,0 +1,47 @@
+{
+  "analyzed": true,
+  "driver": "postgres",
+  "executionTimeMs": 1.5,
+  "explainSql": "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON, VERBOSE) SELECT * FROM users WHERE id = 1",
+  "planningTimeMs": 0.25,
+  "rawFormat": "json",
+  "rawPlan": "[{\"Plan\":{\"Node Type\":\"Index Scan\"}}]",
+  "root": {
+    "actualLoops": 1.0,
+    "actualRows": 1.0,
+    "actualStartupMs": 0.02,
+    "actualTotalMs": 0.03,
+    "buffers": {
+      "sharedHit": 3
+    },
+    "children": [],
+    "condition": "(id = 1)",
+    "costSharePct": 100.0,
+    "details": [
+      {
+        "key": "Schema",
+        "value": "public"
+      }
+    ],
+    "estimatedRows": 1.0,
+    "id": "n0",
+    "index": "users_pkey",
+    "operator": "Index Scan",
+    "relation": "users",
+    "selfTimeMs": 0.03,
+    "startupCost": 0.15,
+    "timeSharePct": 2.0,
+    "totalCost": 8.27
+  },
+  "statement": "SELECT * FROM users WHERE id = 1",
+  "totalActualTimeMs": 1.5,
+  "totalCost": 8.27,
+  "warnings": [
+    {
+      "code": "SAMPLE",
+      "message": "Sample insight",
+      "nodeId": "n0",
+      "severity": "info"
+    }
+  ]
+}
