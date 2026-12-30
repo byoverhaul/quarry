@@ -64,6 +64,17 @@
         "category": "DB Client"
       },
       {
+        "command": "dbclient.explainStatement",
+        "title": "Explain Statement",
+        "category": "DB Client",
+        "icon": "$(pulse)"
+      },
+      {
+        "command": "dbclient.explainAnalyzeStatement",
+        "title": "Explain Analyze Statement",
+        "category": "DB Client"
+      },
+      {
         "command": "dbclient.selectConnection",
         "title": "Select Connection for Editor…",
         "category": "DB Client"
@@ -283,6 +294,14 @@
           "when": "editorLangId == sql"
         },
         {
+          "command": "dbclient.explainStatement",
+          "when": "editorLangId == sql"
+        },
+        {
+          "command": "dbclient.explainAnalyzeStatement",
+          "when": "editorLangId == sql"
+        },
+        {
           "command": "dbclient.selectConnection",
           "when": "editorLangId == sql"
         },
@@ -299,7 +318,12 @@
         {
           "command": "dbclient.runStatement",
           "when": "editorLangId == sql",
-          "group": "navigation"
+          "group": "navigation@1"
+        },
+        {
+          "command": "dbclient.explainStatement",
+          "when": "editorLangId == sql",
+          "group": "navigation@2"
         }
       ],
       "view/title": [

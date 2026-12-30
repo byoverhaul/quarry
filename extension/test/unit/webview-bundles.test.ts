@@ -19,7 +19,7 @@ describe("multi-entry webview bundles", () => {
   });
 
   it("keeps Glide Data Grid out of lightweight form bundles when built", () => {
-    for (const surface of ["connection", "table-designer", "ops"]) {
+    for (const surface of ["connection", "table-designer", "ops", "explain"]) {
       const bundle = join(WEBVIEW_DIR, `${surface}.js`);
       if (!existsSync(bundle)) {
         continue;

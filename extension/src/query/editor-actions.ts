@@ -5,6 +5,7 @@ import type { CoreClient } from "../core/core-client";
 import { toCoreError } from "../core/core-error";
 import { Methods, type SplitParams, type TextRange } from "../protocol/generated";
 import type { ResultsPanel } from "../results/results-panel";
+import { EXPLAIN_LENS_COMMAND, type ExplainPanelManager } from "./explain-panel";
 import { type QueryRunner, RUN_LENS_COMMAND } from "./query-runner";
 
 const MAX_CODELENS_BYTES = 1024 * 1024;
@@ -49,13 +50,21 @@ export function statementLenses(core: CoreClient, sessions: Sessions): vscode.Di
           }
           cache.set(key, spans);
         }
-        return spans.map(({ start }) => {
+        return spans.flatMap(({ start }) => {
           const position = document.positionAt(start);
-          return new vscode.CodeLens(new vscode.Range(position, position), {
-            command: RUN_LENS_COMMAND,
-            title: "$(play) Run",
-            arguments: [document.uri.toString(), version, start],
-          });
+          const range = new vscode.Range(position, position);
+          return [
+            new vscode.CodeLens(range, {
+              command: RUN_LENS_COMMAND,
+              title: "$(play) Run",
+              arguments: [document.uri.toString(), version, start],
+            }),
+            new vscode.CodeLens(range, {
+              command: EXPLAIN_LENS_COMMAND,
+              title: "$(pulse) Explain",
+              arguments: [document.uri.toString(), version, start],
+            }),
+          ];
         });
       },
     },
@@ -66,6 +75,7 @@ export function queryStatus(
   sessions: Sessions,
   results: ResultsPanel,
   runner: QueryRunner,
+  explainPanel: ExplainPanelManager,
 ): vscode.Disposable {
   const item = vscode.window.createStatusBarItem(
     "dbclient.queryStatus",
@@ -205,6 +215,29 @@ export function queryStatus(
               );
         if (editor && editor.document.version === version) {
           return runner.runStatement(offset, editor);
+        }
+        return undefined;
+      },
+    ),
+    vscode.commands.registerCommand(
+      EXPLAIN_LENS_COMMAND,
+      (uri: unknown, version: unknown, offset: unknown) => {
+        if (
+          typeof uri !== "string" ||
+          typeof offset !== "number" ||
+          !Number.isSafeInteger(offset) ||
+          offset < 0
+        ) {
+          return undefined;
+        }
+        const editor =
+          vscode.window.activeTextEditor?.document.uri.toString() === uri
+            ? vscode.window.activeTextEditor
+            : vscode.window.visibleTextEditors.find(
+                (candidate) => candidate.document.uri.toString() === uri,
+              );
+        if (editor && editor.document.version === version) {
+          return explainPanel.explainAtOffset(editor, offset, false);
         }
         return undefined;
       },

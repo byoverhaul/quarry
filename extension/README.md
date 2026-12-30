@@ -71,6 +71,8 @@ reconnect. It never re-runs SQL on its own.
 | DB Client: Select Connection for Editor… | Binds or switches the connection for the active SQL editor         |
 | DB Client: Run Statement / Selection     | Runs the selection, or the statement under the cursor              |
 | DB Client: Run File                      | Runs every statement in the active SQL editor                      |
+| DB Client: Explain Statement             | Visualizes the estimated execution plan for the current statement  |
+| DB Client: Explain Analyze Statement     | Runs `EXPLAIN ANALYZE` with actual timings, rows, and buffer stats |
 | DB Client: Cancel Query                  | Cancels the running query                                          |
 | DB Client: Export Result…                | Opens Export Options to stream results as CSV, JSON/NDJSON, or SQL |
 | DB Client: Import Data (CSV / JSON)…     | Previews, maps, and streams CSV or JSON rows into a table          |

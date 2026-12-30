@@ -120,6 +120,7 @@ jobs:
           QUARRY_CHROMIUM="$CHROME" node scripts/smoke-table-view.mjs
           QUARRY_CHROMIUM="$CHROME" node scripts/smoke-table-designer.mjs
           QUARRY_CHROMIUM="$CHROME" node scripts/smoke-ops.mjs
+          QUARRY_CHROMIUM="$CHROME" node scripts/smoke-explain.mjs
       - name: Build on glibc 2.28
         if: matrix.glibc-image
         working-directory: .

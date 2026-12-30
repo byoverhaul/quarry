@@ -9,7 +9,13 @@ export interface WebviewHtmlInput {
   title?: string;
 }
 
-export type WebviewSurface = "grid" | "connection" | "table-view" | "table-designer" | "ops";
+export type WebviewSurface =
+  | "grid"
+  | "connection"
+  | "table-view"
+  | "table-designer"
+  | "ops"
+  | "explain";
 
 export function createNonce(): string {
   return randomBytes(16).toString("base64");

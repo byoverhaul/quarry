@@ -9,6 +9,7 @@ import * as vscode from "vscode";
 export const PANEL_ICON_NAMES = [
   "backup",
   "connection",
+  "explain",
   "export",
   "history",
   "import",

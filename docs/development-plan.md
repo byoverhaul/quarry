@@ -490,16 +490,16 @@ Phase 3 is complete only when all of the following pass on a clean CI run:
 
 Explain and analyze queries across PostgreSQL, MySQL/MariaDB, and SQLite directly from SQL editors without leaving VS Code or squinting at raw plan JSON.
 
-- [ ] Add dialect `EXPLAIN` SQL construction and normalized plan parsers in `dbcore-sql`:
-  - [ ] Validate single non-empty statements via `split_statements` (rejecting multi-statement smuggling and already-explained queries cleanly) and check destructive/DML safety before `EXPLAIN ANALYZE`
-  - [ ] PostgreSQL: `EXPLAIN (FORMAT JSON, VERBOSE)` and `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON, VERBOSE)` with recursive node parsing, inclusive vs. exclusive self-time (`actual_total_time * actual_loops`), buffer stats, and hotspot/skew warnings
-  - [ ] MySQL / MariaDB: `EXPLAIN FORMAT=JSON` (both engines), MariaDB `ANALYZE FORMAT=JSON`, and MySQL 8 `EXPLAIN ANALYZE` tree parser with full-scan, filesort, and temp-table warnings
-  - [ ] SQLite: `EXPLAIN QUERY PLAN` `(id, parent, notused, detail)` hierarchy builder with full `SCAN` and `TEMP B-TREE` warnings (explicitly rejecting unsupported `analyze: true`)
-- [ ] Add additive `db/explain` RPC and normalized plan DTOs (`ExplainParams`, `ExplainResult`, `PlanNode`, `PlanBuffers`, `PlanWarning`) to `dbcore-protocol`, regenerate tracked TypeScript types, and add golden JSON fixtures
-- [ ] Execute `db/explain` inside `dbcore-engine` session actors with a bounded in-memory collector sink (never spilling huge ad-hoc output) and real server-side cancellation when LSP `$/cancelRequest` fires, honoring `confirmed` destructive/DML safety gates for `EXPLAIN ANALYZE`
-- [ ] Build the isolated `explain` multi-entry React webview (`ExplainPlanApp`, zero Glide Data Grid dependency, `retainContextWhenHidden: false`, theme-aware icons, `--vscode-*` tokens) with interactive plan tree, cost/time heat bars, estimate-vs-actual skew badges, node detail inspector, operator summary table, raw plan viewer/copy, and Estimate/Analyze/Cancel controls
-- [ ] Wire `DB Client: Explain Statement`, `DB Client: Explain Analyze Statement`, and `Explain` CodeLens in the extension with destructive confirmation for `EXPLAIN ANALYZE`, tab-close cancellation, strict message validation, unit tests, and Playwright smoke tests (`smoke-explain.mjs`) in CI
-- [ ] Verify end-to-end `db/explain` across SQLite (every CI run) and PostgreSQL 13–17, MySQL 8.4, and MariaDB 11.4 in Driver conformance CI
+- [x] Add dialect `EXPLAIN` SQL construction and normalized plan parsers in `dbcore-sql`:
+  - [x] Validate single non-empty statements via `split_statements` (rejecting multi-statement smuggling and already-explained queries cleanly) and check destructive/DML safety before `EXPLAIN ANALYZE`
+  - [x] PostgreSQL: `EXPLAIN (FORMAT JSON, VERBOSE)` and `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON, VERBOSE)` with recursive node parsing, inclusive vs. exclusive self-time (`actual_total_time * actual_loops`), buffer stats, and hotspot/skew warnings
+  - [x] MySQL / MariaDB: `EXPLAIN FORMAT=JSON` (both engines), MariaDB `ANALYZE FORMAT=JSON`, and MySQL 8 `EXPLAIN ANALYZE` tree parser with full-scan, filesort, and temp-table warnings
+  - [x] SQLite: `EXPLAIN QUERY PLAN` `(id, parent, notused, detail)` hierarchy builder with full `SCAN` and `TEMP B-TREE` warnings (explicitly rejecting unsupported `analyze: true`)
+- [x] Add additive `db/explain` RPC and normalized plan DTOs (`ExplainParams`, `ExplainResult`, `PlanNode`, `PlanBuffers`, `PlanWarning`) to `dbcore-protocol`, regenerate tracked TypeScript types, and add golden JSON fixtures
+- [x] Execute `db/explain` inside `dbcore-engine` session actors with a bounded in-memory collector sink (never spilling huge ad-hoc output) and real server-side cancellation when LSP `$/cancelRequest` fires, honoring `confirmed` destructive/DML safety gates for `EXPLAIN ANALYZE`
+- [x] Build the isolated `explain` multi-entry React webview (`ExplainPlanApp`, zero Glide Data Grid dependency, `retainContextWhenHidden: false`, theme-aware icons, `--vscode-*` tokens) with interactive plan tree, cost/time heat bars, estimate-vs-actual skew badges, node detail inspector, operator summary table, raw plan viewer/copy, and Estimate/Analyze/Cancel controls
+- [x] Wire `DB Client: Explain Statement`, `DB Client: Explain Analyze Statement`, and `Explain` CodeLens in the extension with destructive confirmation for `EXPLAIN ANALYZE`, tab-close cancellation, strict message validation, unit tests, and Playwright smoke tests (`smoke-explain.mjs`) in CI
+- [ ] Verify end-to-end `db/explain` across SQLite (passing locally and in every CI run) and PostgreSQL 13–17, MySQL 8.4, and MariaDB 11.4 in Driver conformance CI (assertions wired in `crates/dbcored/tests/stdio.rs`; awaiting hosted CI run)
 
 ### Milestone 4.2: ER diagram viewer
 

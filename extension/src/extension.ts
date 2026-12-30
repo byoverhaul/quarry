@@ -11,6 +11,7 @@ import { QueryStartGate } from "./core/query-start-gate";
 import { OpsWorkspaceManager } from "./ops/ops-workspace";
 import { MAX_PAGE_LIMIT, Methods } from "./protocol/generated";
 import { queryStatus, statementLenses } from "./query/editor-actions";
+import { ExplainPanelManager } from "./query/explain-panel";
 import { HistoryStore } from "./query/history-store";
 import { type OpenSqliteArgs, QueryRunner } from "./query/query-runner";
 import { sqlLanguage } from "./query/sql-language";
@@ -121,6 +122,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<TestAp
   );
   const history = new HistoryStore(context.globalStorageUri.fsPath);
   const runner = new QueryRunner(core, sessions, results, output, history, ask);
+  const explainPanel = new ExplainPanelManager(context.extensionUri, core, sessions, runner, ask);
   opsWorkspace = new OpsWorkspaceManager(
     context.extensionUri,
     core,
@@ -142,9 +144,10 @@ export async function activate(context: vscode.ExtensionContext): Promise<TestAp
     liveTableDesigner,
     liveOpsWorkspace,
     runner,
+    explainPanel,
     liveSessions,
     connectionEditor,
-    queryStatus(liveSessions, results, runner),
+    queryStatus(liveSessions, results, runner, explainPanel),
     statementLenses(core, liveSessions),
     sqlLanguage(core, liveSessions),
     connectionsView,
@@ -286,6 +289,12 @@ export async function activate(context: vscode.ExtensionContext): Promise<TestAp
     vscode.commands.registerCommand("dbclient.selectConnection", () => runner.selectConnection()),
     vscode.commands.registerCommand("dbclient.runStatement", () => runner.runStatement()),
     vscode.commands.registerCommand("dbclient.runFile", () => runner.runFile()),
+    vscode.commands.registerCommand("dbclient.explainStatement", () =>
+      explainPanel.explainEditor(false),
+    ),
+    vscode.commands.registerCommand("dbclient.explainAnalyzeStatement", () =>
+      explainPanel.explainEditor(true),
+    ),
     vscode.commands.registerCommand("dbclient.openHistory", () =>
       liveOpsWorkspace.openHistory("history"),
     ),
