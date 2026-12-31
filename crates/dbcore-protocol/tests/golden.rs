@@ -18,9 +18,10 @@ use dbcore_protocol::{
     Notice, NoticeSeverity, PlanBuffers, PlanDetail, PlanNode, PlanTableDdlParams,
     PlanTableDdlResult, PlanTableEditsParams, PlanTableEditsResult, PlanWarning,
     PlanWarningSeverity, PreviewImportParams, PreviewImportResult, QueryError, QueryEvent,
-    QueryEventParams, RawPlanFormat, ServerInfo, StartJobResult, StatementKind, TableColumnMeta,
-    TableEdit, TableEditSummary, TableFilter, TableSort, TestConnectionParams,
-    TestConnectionResult, TextRange, TlsMode, TlsSettings, TruncatedText,
+    QueryEventParams, RawPlanFormat, RelationCardinality, SchemaGraphColumn, SchemaGraphEdge,
+    SchemaGraphParams, SchemaGraphResult, SchemaGraphTable, ServerInfo, StartJobResult,
+    StatementKind, TableColumnMeta, TableEdit, TableEditSummary, TableFilter, TableSort,
+    TestConnectionParams, TestConnectionResult, TextRange, TlsMode, TlsSettings, TruncatedText,
 };
 use secrecy::ExposeSecret;
 use serde::Serialize;
@@ -731,6 +732,77 @@ fn explain_plan() {
             }],
             raw_format: RawPlanFormat::Json,
             raw_plan: "[{\"Plan\":{\"Node Type\":\"Index Scan\"}}]".into(),
+        },
+    );
+}
+
+#[test]
+fn schema_graph() {
+    assert_golden(
+        "schema_graph_params",
+        &SchemaGraphParams {
+            session_id: "s-1".into(),
+            scope: vec!["app".into(), "public".into()],
+        },
+    );
+    assert_golden(
+        "schema_graph_result",
+        &SchemaGraphResult {
+            driver: DriverName::Postgres,
+            scope_label: "public".into(),
+            tables: vec![
+                SchemaGraphTable {
+                    id: "public.customers".into(),
+                    schema: Some("public".into()),
+                    name: "customers".into(),
+                    columns: vec![SchemaGraphColumn {
+                        name: "id".into(),
+                        data_type: "bigint".into(),
+                        nullable: false,
+                        is_primary_key: true,
+                        is_foreign_key: false,
+                        is_unique: true,
+                    }],
+                    primary_key: vec!["id".into()],
+                },
+                SchemaGraphTable {
+                    id: "public.orders".into(),
+                    schema: Some("public".into()),
+                    name: "orders".into(),
+                    columns: vec![
+                        SchemaGraphColumn {
+                            name: "id".into(),
+                            data_type: "bigint".into(),
+                            nullable: false,
+                            is_primary_key: true,
+                            is_foreign_key: false,
+                            is_unique: true,
+                        },
+                        SchemaGraphColumn {
+                            name: "customer_id".into(),
+                            data_type: "bigint".into(),
+                            nullable: false,
+                            is_primary_key: false,
+                            is_foreign_key: true,
+                            is_unique: false,
+                        },
+                    ],
+                    primary_key: vec!["id".into()],
+                },
+            ],
+            edges: vec![SchemaGraphEdge {
+                id: "public.orders:orders_customer_id_fkey:0".into(),
+                name: "orders_customer_id_fkey".into(),
+                from_table: "public.orders".into(),
+                from_columns: vec!["customer_id".into()],
+                to_table: "public.customers".into(),
+                to_columns: vec!["id".into()],
+                cardinality: RelationCardinality::ManyToOne,
+                on_update: Some("NO ACTION".into()),
+                on_delete: Some("CASCADE".into()),
+            }],
+            total_tables: 2,
+            truncated: false,
         },
     );
 }

@@ -16,9 +16,9 @@ use crate::{
     InitializationOptions, InitializeResult, IntrospectParams, JobEvent, JobEventParams,
     MAX_CELL_BYTES, MAX_PAGE_LIMIT, PROTOCOL_VERSION, PlanTableDdlParams, PlanTableDdlResult,
     PlanTableEditsParams, PlanTableEditsResult, PreviewImportParams, PreviewImportResult,
-    QueryError, QueryEvent, QueryEventParams, SchemaNode, SplitParams, StartBackupParams,
-    StartJobResult, StartRestoreParams, TestConnectionParams, TestConnectionResult,
-    TransactionParams, methods,
+    QueryError, QueryEvent, QueryEventParams, SchemaGraphParams, SchemaGraphResult, SchemaNode,
+    SplitParams, StartBackupParams, StartJobResult, StartRestoreParams, TestConnectionParams,
+    TestConnectionResult, TransactionParams, methods,
 };
 
 const HEADER: &str =
@@ -89,6 +89,8 @@ fn export_all(cfg: &Config) -> Result<(), ts_rs::ExportError> {
     IntrospectParams::export_all(cfg)?;
     DescribeTableParams::export_all(cfg)?;
     DescribeTableResult::export_all(cfg)?;
+    SchemaGraphParams::export_all(cfg)?;
+    SchemaGraphResult::export_all(cfg)?;
     PlanTableDdlParams::export_all(cfg)?;
     PlanTableDdlResult::export_all(cfg)?;
     SchemaNode::export_all(cfg)?;
@@ -146,6 +148,7 @@ fn constants_ts() -> String {
         ("sessionLost", methods::SESSION_LOST),
         ("introspect", methods::INTROSPECT),
         ("describeTable", methods::DESCRIBE_TABLE),
+        ("schemaGraph", methods::SCHEMA_GRAPH),
         ("planTableDdl", methods::PLAN_TABLE_DDL),
         ("execute", methods::EXECUTE),
         ("explain", methods::EXPLAIN),

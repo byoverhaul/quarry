@@ -11,6 +11,7 @@ export const Methods = {
   sessionLost: "db/sessionLost",
   introspect: "db/introspect",
   describeTable: "db/describeTable",
+  schemaGraph: "db/schemaGraph",
   planTableDdl: "db/planTableDdl",
   execute: "db/execute",
   explain: "db/explain",

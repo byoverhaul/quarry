@@ -1,0 +1,69 @@
+{
+  "driver": "postgres",
+  "edges": [
+    {
+      "cardinality": "manyToOne",
+      "fromColumns": [
+        "customer_id"
+      ],
+      "fromTable": "public.orders",
+      "id": "public.orders:orders_customer_id_fkey:0",
+      "name": "orders_customer_id_fkey",
+      "onDelete": "CASCADE",
+      "onUpdate": "NO ACTION",
+      "toColumns": [
+        "id"
+      ],
+      "toTable": "public.customers"
+    }
+  ],
+  "scopeLabel": "public",
+  "tables": [
+    {
+      "columns": [
+        {
+          "dataType": "bigint",
+          "isForeignKey": false,
+          "isPrimaryKey": true,
+          "isUnique": true,
+          "name": "id",
+          "nullable": false
+        }
+      ],
+      "id": "public.customers",
+      "name": "customers",
+      "primaryKey": [
+        "id"
+      ],
+      "schema": "public"
+    },
+    {
+      "columns": [
+        {
+          "dataType": "bigint",
+          "isForeignKey": false,
+          "isPrimaryKey": true,
+          "isUnique": true,
+          "name": "id",
+          "nullable": false
+        },
+        {
+          "dataType": "bigint",
+          "isForeignKey": true,
+          "isPrimaryKey": false,
+          "isUnique": false,
+          "name": "customer_id",
+          "nullable": false
+        }
+      ],
+      "id": "public.orders",
+      "name": "orders",
+      "primaryKey": [
+        "id"
+      ],
+      "schema": "public"
+    }
+  ],
+  "totalTables": 2,
+  "truncated": false
+}

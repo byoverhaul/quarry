@@ -1342,3 +1342,76 @@ pub struct ExplainResult {
     pub raw_format: RawPlanFormat,
     pub raw_plan: String,
 }
+
+// ---------------------------------------------------------------------------
+// db/schemaGraph (ER diagram)
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SchemaGraphParams {
+    pub session_id: String,
+    /// Optional scope path from the explorer: `[]` for default schema/database,
+    /// `[database]` for MySQL/SQLite, or `[database, schema]` / `[schema]` for PostgreSQL.
+    #[serde(default)]
+    pub scope: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum RelationCardinality {
+    OneToOne,
+    ManyToOne,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SchemaGraphColumn {
+    pub name: String,
+    pub data_type: String,
+    pub nullable: bool,
+    pub is_primary_key: bool,
+    pub is_foreign_key: bool,
+    pub is_unique: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SchemaGraphTable {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub schema: Option<String>,
+    pub name: String,
+    pub columns: Vec<SchemaGraphColumn>,
+    pub primary_key: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SchemaGraphEdge {
+    pub id: String,
+    pub name: String,
+    pub from_table: String,
+    pub from_columns: Vec<String>,
+    pub to_table: String,
+    pub to_columns: Vec<String>,
+    pub cardinality: RelationCardinality,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub on_update: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub on_delete: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SchemaGraphResult {
+    pub driver: DriverName,
+    pub scope_label: String,
+    pub tables: Vec<SchemaGraphTable>,
+    pub edges: Vec<SchemaGraphEdge>,
+    pub total_tables: u32,
+    pub truncated: bool,
+}
