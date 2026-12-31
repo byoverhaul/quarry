@@ -121,7 +121,7 @@ Quarry is built in gated phases defined in the [blueprint](docs/rust-vscode-db-c
 | **Phase 1: MVP** | Spillable `ResultStore` with row cap & LRU, dialect SQL splitter (`dbcore-sql`), PostgreSQL & MySQL/MariaDB drivers + conformance suite, `SecretStorage` & TLS certificate config, schema explorer on separate metadata connection, Glide Data Grid virtualized results & cell inspector, CSV/JSON/SQL export, per-connection query history, 7-platform VSIX CI matrix (`linux-x64`, `linux-arm64`, `alpine-x64`, `darwin-x64`, `darwin-arm64`, `win32-x64`, `win32-arm64`) | Complete |
 | **Phase 2: Daily driver & release** | In-process SSH tunnels (`dbcore-tunnel` with `russh` + `known_hosts` TOFU), environment tags & destructive-query confirmation, DB-enforced read-only mode, manual transactions, schema-aware LSP SQL completion, diagnostics bundle, macOS/Windows signing, Marketplace & Open VSX publish | Linux is first in the [release plan](docs/release.md). Full publication, signing verification, and the public observation period are pending. |
 | **Phase 3: GUI workspace & visual operations** | Multi-entry React webview kit, GUI Connection Editor with URI paste & groups, multi-tab Table Data View with visual filter/sort & cell inspector, PK-safe inline editing, visual Table Designer & DDL viewer, GUI Export/Import/History, and async SQLite/PostgreSQL backup & restore | Complete |
-| **Phase 4: Query & schema intelligence** | Multi-engine `EXPLAIN` / execution plan viewer (PostgreSQL, MySQL/MariaDB, SQLite) and interactive ER diagram viewer | In progress |
+| **Phase 4: Query & schema intelligence** | Multi-engine `EXPLAIN` / execution plan viewer (PostgreSQL, MySQL/MariaDB, SQLite) and interactive ER diagram viewer | Complete |
 
 ## Getting started
 

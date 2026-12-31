@@ -133,8 +133,16 @@ async function run() {
       "vscode.executeCodeLensProvider",
       document.uri,
     );
-    assert.equal(lenses.length, 2, "there is a Run lens for each statement");
-    await vscode.commands.executeCommand(lenses[0].command.command, ...lenses[0].command.arguments);
+    const runLenses = lenses.filter((lens) => lens.command?.command === "dbclient.runCodeLens");
+    const explainLenses = lenses.filter(
+      (lens) => lens.command?.command === "dbclient.explainCodeLens",
+    );
+    assert.equal(runLenses.length, 2, "there is a Run lens for each statement");
+    assert.equal(explainLenses.length, 2, "there is an Explain lens for each statement");
+    await vscode.commands.executeCommand(
+      runLenses[0].command.command,
+      ...runLenses[0].command.arguments,
+    );
 
     await grid.getByTestId("data-grid-canvas").waitFor();
     await cell("<script>literal</script>").waitFor({ state: "attached" });

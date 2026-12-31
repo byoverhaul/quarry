@@ -499,7 +499,7 @@ Explain and analyze queries across PostgreSQL, MySQL/MariaDB, and SQLite directl
 - [x] Execute `db/explain` inside `dbcore-engine` session actors with a bounded in-memory collector sink (never spilling huge ad-hoc output) and real server-side cancellation when LSP `$/cancelRequest` fires, honoring `confirmed` destructive/DML safety gates for `EXPLAIN ANALYZE`
 - [x] Build the isolated `explain` multi-entry React webview (`ExplainPlanApp`, zero Glide Data Grid dependency, `retainContextWhenHidden: false`, theme-aware icons, `--vscode-*` tokens) with interactive plan tree, cost/time heat bars, estimate-vs-actual skew badges, node detail inspector, operator summary table, raw plan viewer/copy, and Estimate/Analyze/Cancel controls
 - [x] Wire `DB Client: Explain Statement`, `DB Client: Explain Analyze Statement`, and `Explain` CodeLens in the extension with destructive confirmation for `EXPLAIN ANALYZE`, tab-close cancellation, strict message validation, unit tests, and Playwright smoke tests (`smoke-explain.mjs`) in CI
-- [ ] Verify end-to-end `db/explain` across SQLite (passing locally and in every CI run) and PostgreSQL 13–17, MySQL 8.4, and MariaDB 11.4 in Driver conformance CI (assertions wired in `crates/dbcored/tests/stdio.rs`; awaiting hosted CI run)
+- [x] Verify end-to-end `db/explain` across SQLite (passing locally and in every CI run) and PostgreSQL 13–17, MySQL 8.4, and MariaDB 11.4 in Driver conformance CI ([run 52874197529](https://github.com/byoverhaul/quarry/actions/runs/52874197529) passed across all 8 database targets at `ad75d59`)
 
 ### Milestone 4.2: ER diagram viewer
 
@@ -508,7 +508,7 @@ Visualize tables, columns, primary keys, and foreign-key relationships for a dat
 - [x] Add additive `db/schemaGraph` RPC to `dbcore-protocol`, `dbcore-engine`, and `dbcored` running on the separate metadata connection to fetch tables, columns, primary keys, and foreign keys for a target database/schema in one bounded, cancellable request (avoiding N+1 per-table RPC round trips)
 - [x] Build an isolated `er-diagram` multi-entry React webview (`ErDiagramApp`, zero Glide Data Grid dependency, `retainContextWhenHidden: false`) with deterministic layered graph layout, pan/zoom/fit controls, table search and neighborhood focus, column/PK/FK badges, cardinality markers, and export to SVG and Mermaid `erDiagram`
 - [x] Wire `DB Client: Open ER Diagram` from database/schema/profile nodes in `ConnectionsView` with click-to-open Table Data View or Table Designer actions, strict message validation, unit tests, and Playwright smoke tests (`smoke-er-diagram.mjs`) in CI
-- [ ] Verify `db/schemaGraph` against multi-table FK schemas (including self-referential and composite foreign keys) on SQLite (passing locally and in every CI run) and PostgreSQL 13–17, MySQL 8.4, and MariaDB 11.4 in Driver conformance CI (assertions wired in `crates/dbcored/tests/stdio.rs`; awaiting hosted CI run)
+- [x] Verify `db/schemaGraph` against multi-table FK schemas (including self-referential and composite foreign keys) on SQLite (passing locally and in every CI run) and PostgreSQL 13–17, MySQL 8.4, and MariaDB 11.4 in Driver conformance CI ([run 52874197529](https://github.com/byoverhaul/quarry/actions/runs/52874197529) passed across all 8 database targets at `ad75d59`)
 
 ### Phase 4 exit gate
 
