@@ -59,29 +59,30 @@ reconnect. It never re-runs SQL on its own.
 
 ## Commands
 
-| Command                                  | What it does                                                       |
-| ---------------------------------------- | ------------------------------------------------------------------ |
-| DB Client: Add Connection…               | Adds a PostgreSQL, MySQL/MariaDB, or SQLite connection             |
-| DB Client: Edit Connection…              | Edits a saved connection profile                                   |
-| DB Client: Delete Connection…            | Deletes a saved connection and removes its stored password         |
-| DB Client: Test Connection…              | Tests a saved connection without opening a query editor            |
-| DB Client: Disconnect                    | Closes the active session for a saved connection                   |
-| DB Client: Open SQLite Database…         | Opens a SQLite file and binds the current SQL editor to it         |
-| DB Client: New Query                     | Opens a new SQL editor bound to a saved connection                 |
-| DB Client: Select Connection for Editor… | Binds or switches the connection for the active SQL editor         |
-| DB Client: Run Statement / Selection     | Runs the selection, or the statement under the cursor              |
-| DB Client: Run File                      | Runs every statement in the active SQL editor                      |
-| DB Client: Explain Statement             | Visualizes the estimated execution plan for the current statement  |
-| DB Client: Explain Analyze Statement     | Runs `EXPLAIN ANALYZE` with actual timings, rows, and buffer stats |
-| DB Client: Cancel Query                  | Cancels the running query                                          |
-| DB Client: Export Result…                | Opens Export Options to stream results as CSV, JSON/NDJSON, or SQL |
-| DB Client: Import Data (CSV / JSON)…     | Previews, maps, and streams CSV or JSON rows into a table          |
-| DB Client: Backup Database…              | Runs an online SQLite backup or PostgreSQL `pg_dump` archive       |
-| DB Client: Restore Database…             | Restores a PostgreSQL custom-format archive with confirmation      |
-| DB Client: Open Query History…           | Opens the Query History & Saved Queries workspace                  |
-| DB Client: Open Saved Queries…           | Opens pinned and saved reusable queries                            |
-| DB Client: Clear Query History           | Clears saved query history                                         |
-| DB Client: Restart Core                  | Restarts the core process; sessions must reconnect                 |
+| Command                                  | What it does                                                        |
+| ---------------------------------------- | ------------------------------------------------------------------- |
+| DB Client: Add Connection…               | Adds a PostgreSQL, MySQL/MariaDB, or SQLite connection              |
+| DB Client: Edit Connection…              | Edits a saved connection profile                                    |
+| DB Client: Delete Connection…            | Deletes a saved connection and removes its stored password          |
+| DB Client: Test Connection…              | Tests a saved connection without opening a query editor             |
+| DB Client: Disconnect                    | Closes the active session for a saved connection                    |
+| DB Client: Open SQLite Database…         | Opens a SQLite file and binds the current SQL editor to it          |
+| DB Client: New Query                     | Opens a new SQL editor bound to a saved connection                  |
+| DB Client: Select Connection for Editor… | Binds or switches the connection for the active SQL editor          |
+| DB Client: Run Statement / Selection     | Runs the selection, or the statement under the cursor               |
+| DB Client: Run File                      | Runs every statement in the active SQL editor                       |
+| DB Client: Explain Statement             | Visualizes the estimated execution plan for the current statement   |
+| DB Client: Explain Analyze Statement     | Runs `EXPLAIN ANALYZE` with actual timings, rows, and buffer stats  |
+| DB Client: Open ER Diagram               | Visualizes tables, keys, and FK relationships for a schema/database |
+| DB Client: Cancel Query                  | Cancels the running query                                           |
+| DB Client: Export Result…                | Opens Export Options to stream results as CSV, JSON/NDJSON, or SQL  |
+| DB Client: Import Data (CSV / JSON)…     | Previews, maps, and streams CSV or JSON rows into a table           |
+| DB Client: Backup Database…              | Runs an online SQLite backup or PostgreSQL `pg_dump` archive        |
+| DB Client: Restore Database…             | Restores a PostgreSQL custom-format archive with confirmation       |
+| DB Client: Open Query History…           | Opens the Query History & Saved Queries workspace                   |
+| DB Client: Open Saved Queries…           | Opens pinned and saved reusable queries                             |
+| DB Client: Clear Query History           | Clears saved query history                                          |
+| DB Client: Restart Core                  | Restarts the core process; sessions must reconnect                  |
 
 ## Settings
 

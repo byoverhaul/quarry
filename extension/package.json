@@ -126,6 +126,12 @@
         "icon": "$(edit)"
       },
       {
+        "command": "dbclient.openErDiagram",
+        "title": "Open ER Diagram",
+        "category": "DB Client",
+        "icon": "$(type-hierarchy-sub)"
+      },
+      {
         "command": "dbclient.createDatabase",
         "title": "Create Database…",
         "category": "DB Client"
@@ -428,6 +434,11 @@
           "command": "dbclient.createSchema",
           "when": "view == dbclient.connections && (viewItem == profile || viewItem == database)",
           "group": "1_design@3"
+        },
+        {
+          "command": "dbclient.openErDiagram",
+          "when": "view == dbclient.connections && (viewItem == profile || viewItem == database || viewItem == schema)",
+          "group": "1_design@4"
         },
         {
           "command": "dbclient.copyQualifiedName",

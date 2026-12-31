@@ -43,6 +43,7 @@ const WEBVIEW_SURFACES = [
   { name: "table-designer", entry: "webview-grid/src/entries/table-designer.tsx" },
   { name: "ops", entry: "webview-grid/src/entries/ops.tsx" },
   { name: "explain", entry: "webview-grid/src/entries/explain.tsx" },
+  { name: "er-diagram", entry: "webview-grid/src/entries/er-diagram.tsx" },
 ];
 
 if (only !== "extension") {

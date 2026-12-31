@@ -17,6 +17,7 @@ import { type OpenSqliteArgs, QueryRunner } from "./query/query-runner";
 import { sqlLanguage } from "./query/sql-language";
 import { RESULTS_VIEW_ID, ResultsPanel } from "./results/results-panel";
 import { type ConfirmWarning, confirmWarning } from "./shared/confirm-warning";
+import { ErDiagramManager } from "./tables/er-diagram";
 import { TableDataViewManager } from "./tables/table-data-view";
 import { TableDesignerManager } from "./tables/table-designer";
 
@@ -120,6 +121,10 @@ export async function activate(context: vscode.ExtensionContext): Promise<TestAp
     connectionsView,
     ask,
   );
+  const erDiagrams = new ErDiagramManager(context.extensionUri, core, sessions, {
+    openTableData: (profile, path) => tableViews.open(profile, path, false),
+    designTable: (profile, path) => tableDesigner.openAlterTable(profile, path),
+  });
   const history = new HistoryStore(context.globalStorageUri.fsPath);
   const runner = new QueryRunner(core, sessions, results, output, history, ask);
   const explainPanel = new ExplainPanelManager(context.extensionUri, core, sessions, runner, ask);
@@ -142,6 +147,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<TestAp
     results,
     liveTableViews,
     liveTableDesigner,
+    erDiagrams,
     liveOpsWorkspace,
     runner,
     explainPanel,
@@ -206,6 +212,21 @@ export async function activate(context: vscode.ExtensionContext): Promise<TestAp
       const entry = parseTreeNodeArg(arg);
       if (entry && entry.node?.kind === "table") {
         await liveTableDesigner.openAlterTable(entry.profile, entry.path);
+      }
+    }),
+    vscode.commands.registerCommand("dbclient.openErDiagram", async (arg?: unknown) => {
+      const entry = parseTreeNodeArg(arg);
+      if (entry) {
+        await erDiagrams.open(entry.profile, entry.path);
+        return;
+      }
+      const profile = await pickProfileFromArg(
+        arg,
+        liveSessions,
+        "Choose a connection to view its ER diagram",
+      );
+      if (profile) {
+        await erDiagrams.open(profile, []);
       }
     }),
     vscode.commands.registerCommand("dbclient.createDatabase", async (arg?: unknown) => {

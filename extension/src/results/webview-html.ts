@@ -15,7 +15,8 @@ export type WebviewSurface =
   | "table-view"
   | "table-designer"
   | "ops"
-  | "explain";
+  | "explain"
+  | "er-diagram";
 
 export function createNonce(): string {
   return randomBytes(16).toString("base64");

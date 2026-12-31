@@ -505,10 +505,10 @@ Explain and analyze queries across PostgreSQL, MySQL/MariaDB, and SQLite directl
 
 Visualize tables, columns, primary keys, and foreign-key relationships for a database or schema in an interactive, read-only canvas tab.
 
-- [ ] Add additive `db/schemaGraph` RPC to `dbcore-protocol`, `dbcore-engine`, and `dbcored` running on the separate metadata connection to fetch tables, columns, primary keys, and foreign keys for a target database/schema in one bounded, cancellable request (avoiding N+1 per-table RPC round trips)
-- [ ] Build an isolated `er-diagram` multi-entry React webview (`ErDiagramApp`, zero Glide Data Grid dependency, `retainContextWhenHidden: false`) with deterministic layered graph layout, pan/zoom/fit controls, table search and neighborhood focus, column/PK/FK badges, cardinality markers, and export to SVG and Mermaid `erDiagram`
-- [ ] Wire `DB Client: Open ER Diagram` from database/schema/profile nodes in `ConnectionsView` with click-to-open Table Data View or Table Designer actions, strict message validation, unit tests, and Playwright smoke tests (`smoke-er-diagram.mjs`) in CI
-- [ ] Verify `db/schemaGraph` against multi-table FK schemas (including self-referential and composite foreign keys) on SQLite, PostgreSQL, and MySQL/MariaDB
+- [x] Add additive `db/schemaGraph` RPC to `dbcore-protocol`, `dbcore-engine`, and `dbcored` running on the separate metadata connection to fetch tables, columns, primary keys, and foreign keys for a target database/schema in one bounded, cancellable request (avoiding N+1 per-table RPC round trips)
+- [x] Build an isolated `er-diagram` multi-entry React webview (`ErDiagramApp`, zero Glide Data Grid dependency, `retainContextWhenHidden: false`) with deterministic layered graph layout, pan/zoom/fit controls, table search and neighborhood focus, column/PK/FK badges, cardinality markers, and export to SVG and Mermaid `erDiagram`
+- [x] Wire `DB Client: Open ER Diagram` from database/schema/profile nodes in `ConnectionsView` with click-to-open Table Data View or Table Designer actions, strict message validation, unit tests, and Playwright smoke tests (`smoke-er-diagram.mjs`) in CI
+- [ ] Verify `db/schemaGraph` against multi-table FK schemas (including self-referential and composite foreign keys) on SQLite (passing locally and in every CI run) and PostgreSQL 13–17, MySQL 8.4, and MariaDB 11.4 in Driver conformance CI (assertions wired in `crates/dbcored/tests/stdio.rs`; awaiting hosted CI run)
 
 ### Phase 4 exit gate
 
