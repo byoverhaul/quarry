@@ -1948,6 +1948,36 @@ fn network_table_workspace(driver: &str, env: &str) {
         "INSERT INTO quarry_p3_ledger (account_id) VALUES (9007199254740993)",
     );
 
+    // Phase 4: db/schemaGraph loads tables and FK edges on the metadata connection.
+    let graph_scope = if postgres {
+        json!(["public"])
+    } else {
+        json!([])
+    };
+    let graph = core.result(
+        "db/schemaGraph",
+        json!({"sessionId": session, "scope": graph_scope}),
+    );
+    let graph_tables = graph["tables"].as_array().expect("graph tables");
+    assert!(
+        graph_tables.iter().any(|t| t["name"] == "quarry_p3_ledger"),
+        "{graph}"
+    );
+    let graph_edges = graph["edges"].as_array().expect("graph edges");
+    assert!(
+        graph_edges.iter().any(|e| {
+            e["fromTable"]
+                .as_str()
+                .is_some_and(|s| s.ends_with(".quarry_p3_ledger"))
+                && e["toTable"]
+                    .as_str()
+                    .is_some_and(|s| s.ends_with(".quarry_p3_accounts"))
+                && e["fromColumns"] == json!(["account_id"])
+                && e["toColumns"] == json!(["id"])
+        }),
+        "expected FK edge from quarry_p3_ledger to quarry_p3_accounts: {graph}"
+    );
+
     let alter = core.result(
         "db/planTableDdl",
         json!({"sessionId": session, "operation": {
@@ -2701,6 +2731,122 @@ fn sqlite_explain_parses_plan_resolves_cursor_and_enforces_guards() {
         ),
         "INVALID_PARAMS"
     );
+
+    core.call("shutdown", Value::Null);
+    core.notify("exit", Value::Null);
+    assert_eq!(core.finish().0, 0);
+}
+
+#[test]
+fn sqlite_schema_graph_captures_fks_composite_keys_self_ref_and_cardinality() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let db_path = dir.path().join("er_graph.db");
+    let mut core = Core::spawn();
+    core.initialize();
+
+    let session = core.result(
+        "db/connect",
+        json!({
+            "profileId": "sqlite-er",
+            "config": { "driver": "sqlite", "path": db_path, "createIfMissing": true }
+        }),
+    )["sessionId"]
+        .as_str()
+        .expect("sessionId")
+        .to_owned();
+
+    query_rows(
+        &mut core,
+        &session,
+        "CREATE TABLE customers (
+             id INTEGER PRIMARY KEY,
+             email TEXT NOT NULL UNIQUE
+         );
+         CREATE TABLE customer_profiles (
+             customer_id INTEGER PRIMARY KEY REFERENCES customers(id) ON DELETE CASCADE,
+             bio TEXT
+         );
+         CREATE TABLE employees (
+             id INTEGER PRIMARY KEY,
+             manager_id INTEGER REFERENCES employees(id)
+         );
+         CREATE TABLE products (
+             tenant_id INTEGER NOT NULL,
+             sku TEXT NOT NULL,
+             price INTEGER NOT NULL,
+             PRIMARY KEY (tenant_id, sku)
+         );
+         CREATE TABLE orders (
+             id INTEGER PRIMARY KEY,
+             customer_id INTEGER NOT NULL REFERENCES customers(id),
+             tenant_id INTEGER NOT NULL,
+             sku TEXT NOT NULL,
+             FOREIGN KEY (tenant_id, sku) REFERENCES products(tenant_id, sku)
+         );
+         CREATE TABLE audit_logs (
+             id INTEGER PRIMARY KEY,
+             message TEXT
+         );",
+    );
+
+    let graph = core.result(
+        "db/schemaGraph",
+        json!({ "sessionId": session, "scope": [] }),
+    );
+    assert_eq!(graph["driver"], "sqlite");
+    assert_eq!(graph["scopeLabel"], "main");
+    assert_eq!(graph["totalTables"], 6);
+    assert_eq!(graph["truncated"], false);
+
+    let tables = graph["tables"].as_array().expect("tables");
+    assert_eq!(tables.len(), 6);
+
+    let orders = tables
+        .iter()
+        .find(|t| t["name"] == "orders")
+        .expect("orders table");
+    let orders_cols = orders["columns"].as_array().expect("columns");
+    assert!(
+        orders_cols
+            .iter()
+            .any(|c| c["name"] == "customer_id" && c["isForeignKey"] == true)
+    );
+
+    let edges = graph["edges"].as_array().expect("edges");
+    assert_eq!(edges.len(), 4, "{edges:?}");
+
+    // 1:1 PK-as-FK edge on customer_profiles -> customers
+    let one_to_one = edges
+        .iter()
+        .find(|e| e["fromTable"] == "main.customer_profiles")
+        .expect("1:1 edge");
+    assert_eq!(one_to_one["toTable"], "main.customers");
+    assert_eq!(one_to_one["cardinality"], "oneToOne");
+    assert_eq!(one_to_one["onDelete"], "CASCADE");
+
+    // Many-to-one edge on orders -> customers
+    let many_to_one = edges
+        .iter()
+        .find(|e| e["fromTable"] == "main.orders" && e["toTable"] == "main.customers")
+        .expect("N:1 edge");
+    assert_eq!(many_to_one["cardinality"], "manyToOne");
+
+    // Composite FK edge on orders -> products
+    let composite = edges
+        .iter()
+        .find(|e| e["fromTable"] == "main.orders" && e["toTable"] == "main.products")
+        .expect("composite edge");
+    assert_eq!(composite["fromColumns"], json!(["tenant_id", "sku"]));
+    assert_eq!(composite["toColumns"], json!(["tenant_id", "sku"]));
+
+    // Self-referential FK edge on employees -> employees
+    let self_ref = edges
+        .iter()
+        .find(|e| e["fromTable"] == "main.employees")
+        .expect("self ref edge");
+    assert_eq!(self_ref["toTable"], "main.employees");
+    assert_eq!(self_ref["fromColumns"], json!(["manager_id"]));
+    assert_eq!(self_ref["toColumns"], json!(["id"]));
 
     core.call("shutdown", Value::Null);
     core.notify("exit", Value::Null);

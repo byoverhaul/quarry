@@ -364,7 +364,10 @@ impl Server {
 
         let cancellation = if matches!(
             method.as_str(),
-            methods::INTROSPECT | methods::CONNECT | methods::TEST_CONNECTION
+            methods::INTROSPECT
+                | methods::SCHEMA_GRAPH
+                | methods::CONNECT
+                | methods::TEST_CONNECTION
         ) {
             let (sender, receiver) = oneshot::channel();
             let mut requests = self
@@ -404,7 +407,10 @@ impl Server {
             .await;
             if matches!(
                 method.as_str(),
-                methods::INTROSPECT | methods::CONNECT | methods::TEST_CONNECTION
+                methods::INTROSPECT
+                    | methods::SCHEMA_GRAPH
+                    | methods::CONNECT
+                    | methods::TEST_CONNECTION
             ) {
                 server
                     .cancel_requests
@@ -681,6 +687,7 @@ impl Server {
                 )
             }
             methods::DESCRIBE_TABLE => self.describe_table(params).await,
+            methods::SCHEMA_GRAPH => self.schema_graph(params).await,
             methods::PLAN_TABLE_DDL => self.plan_table_ddl(params),
             methods::FETCH_ROWS => self.fetch_rows(params).await,
             methods::FETCH_CELL => self.fetch_cell(params).await,
@@ -942,6 +949,16 @@ impl Server {
             built.explain_sql,
             plan,
         ))
+    }
+
+    async fn schema_graph(&self, params: Option<Value>) -> Result<Value, RpcError> {
+        let p: wire::SchemaGraphParams = parse(params)?;
+        let (driver, graph) = self
+            .core()?
+            .engine
+            .schema_graph(&SessionId::from(p.session_id), p.scope)
+            .await?;
+        to_value(&convert::schema_graph(driver, graph))
     }
 
     async fn prepare_browse_table(

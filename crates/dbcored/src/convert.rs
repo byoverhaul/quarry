@@ -275,3 +275,59 @@ fn plan_warning(warning: dbcore_sql::PlanWarning) -> wire::PlanWarning {
         message: warning.message,
     }
 }
+
+pub fn schema_graph(
+    driver: dbcore_domain::DriverKind,
+    graph: dbcore_domain::SchemaGraph,
+) -> wire::SchemaGraphResult {
+    wire::SchemaGraphResult {
+        driver: driver_name(driver),
+        scope_label: graph.scope_label,
+        tables: graph
+            .tables
+            .into_iter()
+            .map(|table| wire::SchemaGraphTable {
+                id: table.id,
+                schema: table.schema,
+                name: table.name,
+                columns: table
+                    .columns
+                    .into_iter()
+                    .map(|col| wire::SchemaGraphColumn {
+                        name: col.name,
+                        data_type: col.data_type,
+                        nullable: col.nullable,
+                        is_primary_key: col.is_primary_key,
+                        is_foreign_key: col.is_foreign_key,
+                        is_unique: col.is_unique,
+                    })
+                    .collect(),
+                primary_key: table.primary_key,
+            })
+            .collect(),
+        edges: graph
+            .edges
+            .into_iter()
+            .map(|edge| wire::SchemaGraphEdge {
+                id: edge.id,
+                name: edge.name,
+                from_table: edge.from_table,
+                from_columns: edge.from_columns,
+                to_table: edge.to_table,
+                to_columns: edge.to_columns,
+                cardinality: match edge.cardinality {
+                    dbcore_domain::RelationCardinality::OneToOne => {
+                        wire::RelationCardinality::OneToOne
+                    }
+                    dbcore_domain::RelationCardinality::ManyToOne => {
+                        wire::RelationCardinality::ManyToOne
+                    }
+                },
+                on_update: edge.on_update,
+                on_delete: edge.on_delete,
+            })
+            .collect(),
+        total_tables: u32::try_from(graph.total_tables).unwrap_or(u32::MAX),
+        truncated: graph.truncated,
+    }
+}

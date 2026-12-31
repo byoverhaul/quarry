@@ -16,7 +16,7 @@ use async_trait::async_trait;
 use dbcore_domain::{
     CancelHandle, Capabilities, ColumnMeta, ConnectConfig, Credentials, DbConnection, DbError,
     DriverKind, ErrorCode, IntrospectQuery, Notice, ParameterizedStatement, ResultRow, RowSink,
-    SchemaNode, SinkError, Statement, TableDescription,
+    SchemaGraph, SchemaNode, SinkError, Statement, TableDescription,
 };
 use dbcore_sql::{Dialect, StatementKind};
 use futures::FutureExt as _;
@@ -499,6 +499,58 @@ impl SessionManager {
                 result.map_err(|_| DbError::new(ErrorCode::Timeout, "table description timed out"))?
             }
         }
+    }
+
+    /// Loads tables, columns, keys, and foreign keys for a schema/database
+    /// on the session's separate metadata connection.
+    pub async fn schema_graph(
+        &self,
+        session_id: &SessionId,
+        scope: Vec<String>,
+    ) -> Result<(DriverKind, SchemaGraph), EngineError> {
+        let session = lock(&self.shared.sessions)
+            .get(session_id)
+            .cloned()
+            .ok_or_else(|| EngineError::SessionNotFound(session_id.to_string()))?;
+        let driver_kind = session.driver;
+        let closing = session.control.metadata_closing.notified();
+        tokio::pin!(closing);
+        closing.as_mut().enable();
+        if session.control.closing.load(Ordering::SeqCst) {
+            return Err(EngineError::SessionNotFound(session_id.to_string()));
+        }
+        let work = async {
+            let mut metadata = session.metadata.lock().await;
+            if session.control.closing.load(Ordering::SeqCst) {
+                return Err(EngineError::SessionNotFound(session_id.to_string()));
+            }
+            let mut connection = match metadata.connection.take() {
+                Some(connection) => connection,
+                None => {
+                    let kind = metadata.config.driver();
+                    let driver = self
+                        .registry
+                        .get(kind)
+                        .ok_or(EngineError::DriverUnavailable(kind.as_str()))?;
+                    driver
+                        .connect(&metadata.config, metadata.credentials.clone())
+                        .await?
+                }
+            };
+            let result = connection.schema_graph(&scope).await;
+            if result.is_ok() {
+                metadata.connection = Some(connection);
+            }
+            result.map_err(EngineError::from)
+        };
+        let graph = tokio::select! {
+            biased;
+            () = &mut closing => Err(EngineError::SessionNotFound(session_id.to_string())),
+            result = tokio::time::timeout(self.config.connect_timeout, work) => {
+                result.map_err(|_| DbError::new(ErrorCode::Timeout, "schema graph timed out"))?
+            }
+        }?;
+        Ok((driver_kind, graph))
     }
 
     /// Runs a batch of parameterized DML statements atomically inside a single
