@@ -1,5 +1,6 @@
 //! A SQLite connection whose every call runs on Tokio's blocking pool.
 
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::mem;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -8,8 +9,10 @@ use std::time::{Duration, Instant};
 use async_trait::async_trait;
 use dbcore_domain::{
     CancelHandle, CellValue, ColumnMeta, DbConnection, DbError, ExecSummary, IntrospectQuery,
-    ParameterizedStatement, ResultRow, RowSink, SchemaNode, SchemaNodeKind, SinkError, Statement,
-    TableColumnInfo, TableConstraintInfo, TableDescription, TableForeignKeyInfo, TableIndexInfo,
+    MAX_GRAPH_TABLES, ParameterizedStatement, RelationCardinality, ResultRow, RowSink, SchemaGraph,
+    SchemaGraphColumn, SchemaGraphEdge, SchemaGraphTable, SchemaNode, SchemaNodeKind, SinkError,
+    Statement, TableColumnInfo, TableConstraintInfo, TableDescription, TableForeignKeyInfo,
+    TableIndexInfo,
 };
 use rusqlite::Connection;
 use rusqlite::types::{Value as SqliteValue, ValueRef};
@@ -173,6 +176,12 @@ impl DbConnection for SqliteConnection {
     async fn describe_table(&mut self, path: &[String]) -> Result<TableDescription, DbError> {
         let path = path.to_vec();
         self.blocking(move |conn| describe_table_sync(conn, &path))
+            .await
+    }
+
+    async fn schema_graph(&mut self, scope: &[String]) -> Result<SchemaGraph, DbError> {
+        let scope = scope.to_vec();
+        self.blocking(move |conn| schema_graph_sync(conn, &scope))
             .await
     }
 
@@ -576,6 +585,217 @@ fn describe_table_sync(conn: &Connection, path: &[String]) -> Result<TableDescri
         constraints,
         comment: None,
         ddl,
+    })
+}
+
+fn schema_graph_sync(conn: &Connection, scope: &[String]) -> Result<SchemaGraph, DbError> {
+    let schema_name = scope
+        .first()
+        .filter(|s| !s.is_empty())
+        .map_or("main", String::as_str);
+
+    let mut stmt = conn
+        .prepare(
+            "SELECT name FROM sqlite_master \
+             WHERE type = 'table' AND name NOT LIKE 'sqlite_%' \
+             ORDER BY name",
+        )
+        .map_err(map_error)?;
+    let all_tables: Vec<String> = stmt
+        .query_map([], |row| row.get(0))
+        .map_err(map_error)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(map_error)?;
+    let total_tables = all_tables.len();
+    let truncated = total_tables > MAX_GRAPH_TABLES;
+    let selected_tables = &all_tables[..total_tables.min(MAX_GRAPH_TABLES)];
+
+    let mut tables = Vec::with_capacity(selected_tables.len());
+    let mut pk_by_table: HashMap<String, Vec<String>> =
+        HashMap::with_capacity(selected_tables.len());
+    let mut unique_sets_by_table: HashMap<String, Vec<BTreeSet<String>>> =
+        HashMap::with_capacity(selected_tables.len());
+    let mut raw_fks: Vec<(String, Vec<TableForeignKeyInfo>)> = Vec::new();
+
+    for table_name in selected_tables {
+        let mut col_stmt = conn
+            .prepare("SELECT name, type, \"notnull\", pk FROM pragma_table_info(?1) ORDER BY cid")
+            .map_err(map_error)?;
+        let mut pk_pairs: Vec<(i64, String)> = Vec::new();
+        let mut raw_cols = Vec::new();
+        let rows = col_stmt
+            .query_map([table_name], |row| {
+                let name: String = row.get(0)?;
+                let data_type: String = row.get(1)?;
+                let not_null: bool = row.get(2)?;
+                let pk_order: i64 = row.get(3)?;
+                Ok((name, data_type, not_null, pk_order))
+            })
+            .map_err(map_error)?;
+        for row in rows {
+            let (name, data_type, not_null, pk_order) = row.map_err(map_error)?;
+            let is_pk = pk_order > 0;
+            if is_pk {
+                pk_pairs.push((pk_order, name.clone()));
+            }
+            raw_cols.push((name, data_type, !not_null, is_pk));
+        }
+        pk_pairs.sort_by_key(|(ord, _)| *ord);
+        let primary_key: Vec<String> = pk_pairs.into_iter().map(|(_, n)| n).collect();
+
+        // Collect unique indexes for 1:1 cardinality and UQ column badges.
+        let mut unique_sets: Vec<BTreeSet<String>> = Vec::new();
+        if !primary_key.is_empty() {
+            unique_sets.push(primary_key.iter().cloned().collect());
+        }
+        let mut single_unique_cols: HashSet<String> = HashSet::new();
+        if primary_key.len() == 1 {
+            single_unique_cols.insert(primary_key[0].clone());
+        }
+        let mut idx_stmt = conn
+            .prepare("SELECT name, \"unique\" FROM pragma_index_list(?1) ORDER BY seq")
+            .map_err(map_error)?;
+        let idx_rows: Vec<(String, bool)> = idx_stmt
+            .query_map([table_name], |row| Ok((row.get(0)?, row.get(1)?)))
+            .map_err(map_error)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(map_error)?;
+        for (idx_name, is_unique) in idx_rows {
+            if !is_unique {
+                continue;
+            }
+            let mut info_stmt = conn
+                .prepare(
+                    "SELECT name FROM pragma_index_info(?1) WHERE name IS NOT NULL ORDER BY seqno",
+                )
+                .map_err(map_error)?;
+            let cols: Vec<String> = info_stmt
+                .query_map([&idx_name], |row| row.get(0))
+                .map_err(map_error)?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(map_error)?;
+            if cols.len() == 1 {
+                single_unique_cols.insert(cols[0].clone());
+            }
+            if !cols.is_empty() {
+                unique_sets.push(cols.into_iter().collect());
+            }
+        }
+
+        // Collect foreign keys.
+        let mut fk_stmt = conn
+            .prepare(
+                "SELECT id, \"table\", \"from\", \"to\", on_update, on_delete \
+                 FROM pragma_foreign_key_list(?1) ORDER BY id, seq",
+            )
+            .map_err(map_error)?;
+        let fk_rows: Vec<(i64, String, String, Option<String>, String, String)> = fk_stmt
+            .query_map([table_name], |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                    row.get(5)?,
+                ))
+            })
+            .map_err(map_error)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(map_error)?;
+        let mut table_fks: Vec<TableForeignKeyInfo> = Vec::new();
+        let mut fk_col_set: HashSet<String> = HashSet::new();
+        for (id, target, from_col, to_col, on_update, on_delete) in fk_rows {
+            fk_col_set.insert(from_col.clone());
+            let fk_name = format!("fk_{id}_{target}");
+            if let Some(last) = table_fks.last_mut().filter(|fk| fk.name == fk_name) {
+                last.columns.push(from_col);
+                if let Some(to_c) = to_col {
+                    last.referenced_columns.push(to_c);
+                }
+            } else {
+                table_fks.push(TableForeignKeyInfo {
+                    name: fk_name,
+                    columns: vec![from_col],
+                    referenced_table: target,
+                    referenced_columns: to_col.into_iter().collect(),
+                    on_update: Some(on_update).filter(|s| !s.is_empty()),
+                    on_delete: Some(on_delete).filter(|s| !s.is_empty()),
+                });
+            }
+        }
+
+        let columns = raw_cols
+            .into_iter()
+            .map(|(name, data_type, nullable, is_primary_key)| {
+                let is_foreign_key = fk_col_set.contains(&name);
+                let is_unique = single_unique_cols.contains(&name);
+                SchemaGraphColumn {
+                    name,
+                    data_type,
+                    nullable,
+                    is_primary_key,
+                    is_foreign_key,
+                    is_unique,
+                }
+            })
+            .collect();
+
+        let table_id = format!("{schema_name}.{table_name}");
+        pk_by_table.insert(table_name.clone(), primary_key.clone());
+        unique_sets_by_table.insert(table_id.clone(), unique_sets);
+        raw_fks.push((table_id.clone(), table_fks));
+        tables.push(SchemaGraphTable {
+            id: table_id,
+            schema: Some(schema_name.to_owned()),
+            name: table_name.clone(),
+            columns,
+            primary_key,
+        });
+    }
+
+    let mut edges = Vec::new();
+    for (from_id, fks) in raw_fks {
+        let uniques = unique_sets_by_table.get(&from_id);
+        for (idx, fk) in fks.into_iter().enumerate() {
+            let from_set: BTreeSet<String> = fk.columns.iter().cloned().collect();
+            let is_one_to_one = uniques.is_some_and(|sets| {
+                sets.iter()
+                    .any(|uniq| !uniq.is_empty() && uniq.is_subset(&from_set))
+            });
+            let to_columns = if fk.referenced_columns.is_empty() {
+                pk_by_table
+                    .get(&fk.referenced_table)
+                    .cloned()
+                    .unwrap_or_default()
+            } else {
+                fk.referenced_columns
+            };
+            let to_id = format!("{schema_name}.{}", fk.referenced_table);
+            edges.push(SchemaGraphEdge {
+                id: format!("{from_id}:{}:{idx}", fk.name),
+                name: fk.name,
+                from_table: from_id.clone(),
+                from_columns: fk.columns,
+                to_table: to_id,
+                to_columns,
+                cardinality: if is_one_to_one {
+                    RelationCardinality::OneToOne
+                } else {
+                    RelationCardinality::ManyToOne
+                },
+                on_update: fk.on_update,
+                on_delete: fk.on_delete,
+            });
+        }
+    }
+
+    Ok(SchemaGraph {
+        scope_label: schema_name.to_owned(),
+        tables,
+        edges,
+        total_tables,
+        truncated,
     })
 }
 

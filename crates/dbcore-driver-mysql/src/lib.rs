@@ -14,8 +14,8 @@ use async_trait::async_trait;
 use dbcore_domain::{
     CancelHandle, Capabilities, CellValue, ColumnMeta, ConnectConfig, Credentials, DatabaseDriver,
     DbConnection, DbError, DriverKind, ErrorCode, ExecSummary, IntrospectQuery, Notice,
-    NoticeSeverity, ParameterizedStatement, RowSink, SchemaNode, Statement, TableDescription,
-    TlsMode,
+    NoticeSeverity, ParameterizedStatement, RowSink, SchemaGraph, SchemaNode, Statement,
+    TableDescription, TlsMode,
 };
 use mysql_async::{
     ClientIdentity, Conn, DriverError, Error, IoError, Opts, OptsBuilder, Params, QueryResult,
@@ -427,6 +427,21 @@ impl DbConnection for MysqlConnection {
                 Err(DbError::new(
                     ErrorCode::Timeout,
                     "MySQL table description timed out",
+                ))
+            }
+        }
+    }
+
+    async fn schema_graph(&mut self, scope: &[String]) -> Result<SchemaGraph, DbError> {
+        let conn = self.conn.as_mut().ok_or_else(lost_connection)?;
+        let password = self.credentials.password();
+        match tokio::time::timeout(DEADLINE, metadata::schema_graph(conn, scope)).await {
+            Ok(result) => result.map_err(|error| map_error(error, true, password)),
+            Err(_) => {
+                self.conn.take();
+                Err(DbError::new(
+                    ErrorCode::Timeout,
+                    "MySQL schema graph timed out",
                 ))
             }
         }

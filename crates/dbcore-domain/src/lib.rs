@@ -14,8 +14,9 @@ pub use config::{
 };
 pub use error::{DbError, ErrorCode, SinkError};
 pub use model::{
-    Capabilities, ColumnMeta, ExecSummary, IntrospectQuery, Notice, NoticeSeverity,
-    ParameterizedStatement, SchemaNode, SchemaNodeKind, Statement, TableColumnInfo,
+    Capabilities, ColumnMeta, ExecSummary, IntrospectQuery, MAX_GRAPH_TABLES, Notice,
+    NoticeSeverity, ParameterizedStatement, RelationCardinality, SchemaGraph, SchemaGraphColumn,
+    SchemaGraphEdge, SchemaGraphTable, SchemaNode, SchemaNodeKind, Statement, TableColumnInfo,
     TableConstraintInfo, TableDescription, TableForeignKeyInfo, TableIndexInfo,
 };
 pub use ports::{CancelHandle, DatabaseDriver, DbConnection, RowSink};

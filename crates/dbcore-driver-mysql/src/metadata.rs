@@ -1,6 +1,9 @@
+use std::collections::{BTreeSet, HashMap, HashSet};
+
 use dbcore_domain::{
-    SchemaNode, SchemaNodeKind as Kind, TableColumnInfo, TableConstraintInfo, TableDescription,
-    TableForeignKeyInfo, TableIndexInfo,
+    MAX_GRAPH_TABLES, RelationCardinality, SchemaGraph, SchemaGraphColumn, SchemaGraphEdge,
+    SchemaGraphTable, SchemaNode, SchemaNodeKind as Kind, TableColumnInfo, TableConstraintInfo,
+    TableDescription, TableForeignKeyInfo, TableIndexInfo,
 };
 use mysql_async::{Conn, Result, prelude::Queryable};
 
@@ -263,4 +266,225 @@ pub(super) async fn describe_table(
         comment: comment.filter(|c| !c.is_empty()),
         ddl,
     }))
+}
+
+pub(super) async fn schema_graph(conn: &mut Conn, scope: &[String]) -> Result<SchemaGraph> {
+    let database = match scope.first().filter(|s| !s.is_empty()) {
+        Some(db) => db.clone(),
+        None => conn
+            .query_first::<Option<String>, _>("SELECT DATABASE()")
+            .await?
+            .flatten()
+            .unwrap_or_default(),
+    };
+    if database.is_empty() {
+        return Ok(SchemaGraph::default());
+    }
+
+    // 1. All base tables in the database.
+    let all_tables: Vec<String> = conn
+        .exec_map(
+            "SELECT TABLE_NAME FROM information_schema.TABLES \
+             WHERE TABLE_SCHEMA = ? AND TABLE_TYPE = 'BASE TABLE' \
+             ORDER BY TABLE_NAME",
+            (&database,),
+            |name: String| name,
+        )
+        .await?;
+    let total_tables = all_tables.len();
+    let truncated = total_tables > MAX_GRAPH_TABLES;
+    let selected_tables: Vec<String> = all_tables.into_iter().take(MAX_GRAPH_TABLES).collect();
+    let selected_set: HashSet<String> = selected_tables.iter().cloned().collect();
+
+    // 2. All columns across tables in the database.
+    let col_rows: Vec<(String, String, String, String, String)> = conn
+        .exec_map(
+            "SELECT TABLE_NAME, COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE, COLUMN_KEY \
+             FROM information_schema.COLUMNS \
+             WHERE TABLE_SCHEMA = ? \
+             ORDER BY TABLE_NAME, ORDINAL_POSITION",
+            (&database,),
+            |row| row,
+        )
+        .await?;
+    let mut cols_by_table: HashMap<String, Vec<(String, String, bool, bool)>> = HashMap::new();
+    for (tbl, name, data_type, nullable, key) in col_rows {
+        if !selected_set.contains(&tbl) {
+            continue;
+        }
+        cols_by_table.entry(tbl).or_default().push((
+            name,
+            data_type,
+            nullable == "YES",
+            key == "PRI",
+        ));
+    }
+
+    // 3. Unique indexes (including PRIMARY) for ordered PKs, UQ badges, and 1:1 cardinality.
+    let idx_rows: Vec<(String, String, Option<String>)> = conn
+        .exec_map(
+            "SELECT TABLE_NAME, INDEX_NAME, \
+                    GROUP_CONCAT(COLUMN_NAME ORDER BY SEQ_IN_INDEX SEPARATOR ',') \
+             FROM information_schema.STATISTICS \
+             WHERE TABLE_SCHEMA = ? AND NON_UNIQUE = 0 AND COLUMN_NAME IS NOT NULL \
+             GROUP BY TABLE_NAME, INDEX_NAME",
+            (&database,),
+            |row| row,
+        )
+        .await?;
+    let mut pk_by_table: HashMap<String, Vec<String>> = HashMap::new();
+    let mut unique_sets_by_table: HashMap<String, Vec<BTreeSet<String>>> = HashMap::new();
+    let mut single_unique_by_table: HashMap<String, HashSet<String>> = HashMap::new();
+    for (tbl, index_name, cols_csv) in idx_rows {
+        if !selected_set.contains(&tbl) {
+            continue;
+        }
+        let cols: Vec<String> = cols_csv
+            .unwrap_or_default()
+            .split(',')
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .collect();
+        if cols.is_empty() {
+            continue;
+        }
+        if index_name == "PRIMARY" {
+            pk_by_table.insert(tbl.clone(), cols.clone());
+        }
+        if cols.len() == 1 {
+            single_unique_by_table
+                .entry(tbl.clone())
+                .or_default()
+                .insert(cols[0].clone());
+        }
+        unique_sets_by_table
+            .entry(tbl)
+            .or_default()
+            .push(cols.into_iter().collect());
+    }
+
+    // 4. Foreign keys originating from tables in this database.
+    type BulkFkRow = (
+        String,
+        String,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+    );
+    let fk_rows: Vec<BulkFkRow> = conn
+        .exec_map(
+            "SELECT kcu.TABLE_NAME, kcu.CONSTRAINT_NAME, \
+                    GROUP_CONCAT(kcu.COLUMN_NAME ORDER BY kcu.ORDINAL_POSITION SEPARATOR ','), \
+                    MIN(kcu.REFERENCED_TABLE_SCHEMA), \
+                    MIN(kcu.REFERENCED_TABLE_NAME), \
+                    GROUP_CONCAT(kcu.REFERENCED_COLUMN_NAME ORDER BY kcu.ORDINAL_POSITION SEPARATOR ','), \
+                    MIN(rc.UPDATE_RULE), MIN(rc.DELETE_RULE) \
+             FROM information_schema.KEY_COLUMN_USAGE kcu \
+             LEFT JOIN information_schema.REFERENTIAL_CONSTRAINTS rc \
+               ON rc.CONSTRAINT_SCHEMA = kcu.TABLE_SCHEMA \
+              AND rc.TABLE_NAME = kcu.TABLE_NAME \
+              AND rc.CONSTRAINT_NAME = kcu.CONSTRAINT_NAME \
+             WHERE kcu.TABLE_SCHEMA = ? AND kcu.REFERENCED_TABLE_NAME IS NOT NULL \
+             GROUP BY kcu.TABLE_NAME, kcu.CONSTRAINT_NAME \
+             ORDER BY kcu.TABLE_NAME, kcu.CONSTRAINT_NAME",
+            (&database,),
+            |row| row,
+        )
+        .await?;
+
+    let mut fk_cols_by_table: HashMap<String, HashSet<String>> = HashMap::new();
+    let mut edges = Vec::new();
+    for (idx, (tbl, name, from_csv, ref_schema, ref_tbl, to_csv, on_update, on_delete)) in
+        fk_rows.into_iter().enumerate()
+    {
+        if !selected_set.contains(&tbl) {
+            continue;
+        }
+        let from_columns: Vec<String> = from_csv
+            .unwrap_or_default()
+            .split(',')
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .collect();
+        let to_columns: Vec<String> = to_csv
+            .unwrap_or_default()
+            .split(',')
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .collect();
+        for col in &from_columns {
+            fk_cols_by_table
+                .entry(tbl.clone())
+                .or_default()
+                .insert(col.clone());
+        }
+        let from_set: BTreeSet<String> = from_columns.iter().cloned().collect();
+        let is_one_to_one = unique_sets_by_table.get(&tbl).is_some_and(|sets| {
+            sets.iter()
+                .any(|uniq| !uniq.is_empty() && uniq.is_subset(&from_set))
+        });
+        let from_id = format!("{database}.{tbl}");
+        let to_schema = ref_schema.unwrap_or_else(|| database.clone());
+        let to_table_name = ref_tbl.unwrap_or_default();
+        let to_id = format!("{to_schema}.{to_table_name}");
+        edges.push(SchemaGraphEdge {
+            id: format!("{from_id}:{name}:{idx}"),
+            name,
+            from_table: from_id,
+            from_columns,
+            to_table: to_id,
+            to_columns,
+            cardinality: if is_one_to_one {
+                RelationCardinality::OneToOne
+            } else {
+                RelationCardinality::ManyToOne
+            },
+            on_update,
+            on_delete,
+        });
+    }
+
+    let tables = selected_tables
+        .into_iter()
+        .map(|name| {
+            let primary_key = pk_by_table.remove(&name).unwrap_or_default();
+            let fk_cols = fk_cols_by_table.remove(&name).unwrap_or_default();
+            let single_uniques = single_unique_by_table.remove(&name).unwrap_or_default();
+            let columns = cols_by_table
+                .remove(&name)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|(col_name, data_type, nullable, is_primary_key)| {
+                    let is_foreign_key = fk_cols.contains(&col_name);
+                    let is_unique = single_uniques.contains(&col_name);
+                    SchemaGraphColumn {
+                        name: col_name,
+                        data_type,
+                        nullable,
+                        is_primary_key,
+                        is_foreign_key,
+                        is_unique,
+                    }
+                })
+                .collect();
+            SchemaGraphTable {
+                id: format!("{database}.{name}"),
+                schema: Some(database.clone()),
+                name,
+                columns,
+                primary_key,
+            }
+        })
+        .collect();
+
+    Ok(SchemaGraph {
+        scope_label: database,
+        tables,
+        edges,
+        total_tables,
+        truncated,
+    })
 }

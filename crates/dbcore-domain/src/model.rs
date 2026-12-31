@@ -195,3 +195,61 @@ pub struct TableDescription {
     pub comment: Option<String>,
     pub ddl: String,
 }
+
+/// Hard cap on tables returned in a single ER diagram request so massive
+/// schemas cannot freeze the UI or produce unbounded protocol frames.
+pub const MAX_GRAPH_TABLES: usize = 250;
+
+/// Inferred cardinality of a foreign-key relationship from child to parent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RelationCardinality {
+    /// Child FK columns match a primary key or unique index on the child table.
+    OneToOne,
+    /// Standard foreign key: many child rows can reference one parent row.
+    ManyToOne,
+}
+
+/// One column displayed on an ER diagram table card.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SchemaGraphColumn {
+    pub name: String,
+    pub data_type: String,
+    pub nullable: bool,
+    pub is_primary_key: bool,
+    pub is_foreign_key: bool,
+    pub is_unique: bool,
+}
+
+/// One table node in a schema ER graph.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SchemaGraphTable {
+    pub id: String,
+    pub schema: Option<String>,
+    pub name: String,
+    pub columns: Vec<SchemaGraphColumn>,
+    pub primary_key: Vec<String>,
+}
+
+/// One foreign-key edge connecting a child table to a referenced parent table.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SchemaGraphEdge {
+    pub id: String,
+    pub name: String,
+    pub from_table: String,
+    pub from_columns: Vec<String>,
+    pub to_table: String,
+    pub to_columns: Vec<String>,
+    pub cardinality: RelationCardinality,
+    pub on_update: Option<String>,
+    pub on_delete: Option<String>,
+}
+
+/// Batched relational graph for a database or schema, fetched on the metadata connection.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SchemaGraph {
+    pub scope_label: String,
+    pub tables: Vec<SchemaGraphTable>,
+    pub edges: Vec<SchemaGraphEdge>,
+    pub total_tables: usize,
+    pub truncated: bool,
+}

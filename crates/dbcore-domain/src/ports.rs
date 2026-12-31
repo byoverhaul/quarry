@@ -6,8 +6,8 @@ use async_trait::async_trait;
 
 use crate::{
     Capabilities, ColumnMeta, ConnectConfig, Credentials, DbError, DriverKind, ExecSummary,
-    IntrospectQuery, Notice, ParameterizedStatement, ResultRow, SchemaNode, SinkError, Statement,
-    TableDescription,
+    IntrospectQuery, Notice, ParameterizedStatement, ResultRow, SchemaGraph, SchemaNode, SinkError,
+    Statement, TableDescription,
 };
 
 /// A database engine adapter. Registered once per process.
@@ -72,6 +72,16 @@ pub trait DbConnection: Send + std::fmt::Debug {
         Err(DbError::new(
             crate::ErrorCode::Internal,
             "table description is not supported by this driver",
+        ))
+    }
+
+    /// Loads tables, columns, keys, and foreign-key relationships for a
+    /// database or schema in one batched metadata operation.
+    async fn schema_graph(&mut self, scope: &[String]) -> Result<SchemaGraph, DbError> {
+        let _ = scope;
+        Err(DbError::new(
+            crate::ErrorCode::Internal,
+            "ER schema graph is not supported by this driver",
         ))
     }
 

@@ -1,5 +1,6 @@
 //! One PostgreSQL session.
 
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, PoisonError, RwLock};
 use std::time::Duration;
@@ -7,8 +8,9 @@ use std::time::Duration;
 use async_trait::async_trait;
 use dbcore_domain::{
     CancelHandle, CellValue, ColumnMeta, Credentials, DbConnection, DbError, ErrorCode,
-    ExecSummary, IntrospectQuery, Notice, NoticeSeverity, ParameterizedStatement, ResultRow,
-    RowSink, SchemaNode, SchemaNodeKind, SinkError, Statement, TableColumnInfo,
+    ExecSummary, IntrospectQuery, MAX_GRAPH_TABLES, Notice, NoticeSeverity, ParameterizedStatement,
+    RelationCardinality, ResultRow, RowSink, SchemaGraph, SchemaGraphColumn, SchemaGraphEdge,
+    SchemaGraphTable, SchemaNode, SchemaNodeKind, SinkError, Statement, TableColumnInfo,
     TableConstraintInfo, TableDescription, TableForeignKeyInfo, TableIndexInfo,
 };
 use futures::{StreamExt as _, pin_mut};
@@ -809,6 +811,249 @@ impl DbConnection for PostgresConnection {
             constraints,
             comment,
             ddl,
+        })
+    }
+
+    async fn schema_graph(&mut self, scope: &[String]) -> Result<SchemaGraph, DbError> {
+        let schema = match scope {
+            [_, schema, ..] | [schema] if !schema.is_empty() => schema.clone(),
+            _ => {
+                let current: Option<String> = self
+                    .client
+                    .query_opt("SELECT current_schema()::text", &[])
+                    .await
+                    .map_err(|err| map_error(&err, self.credentials.password()))?
+                    .and_then(|row| row.get(0));
+                current.unwrap_or_else(|| "public".to_owned())
+            }
+        };
+
+        // 1. All base/partitioned tables in the schema.
+        let table_rows = self
+            .client
+            .query(
+                "SELECT c.relname::text \
+                 FROM pg_catalog.pg_class c \
+                 JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
+                 WHERE n.nspname = $1 AND c.relkind IN ('r', 'p') \
+                 ORDER BY c.relname",
+                &[&schema],
+            )
+            .await
+            .map_err(|err| map_error(&err, self.credentials.password()))?;
+        let all_names: Vec<String> = table_rows.into_iter().map(|r| r.get(0)).collect();
+        let total_tables = all_names.len();
+        let truncated = total_tables > MAX_GRAPH_TABLES;
+        let selected_names: Vec<String> = all_names.into_iter().take(MAX_GRAPH_TABLES).collect();
+        let selected_set: HashSet<String> = selected_names.iter().cloned().collect();
+
+        // 2. All columns and PK flags for tables in the schema (one bulk query).
+        let col_rows = self
+            .client
+            .query(
+                "SELECT c.relname::text, \
+                        a.attname::text, \
+                        pg_catalog.format_type(a.atttypid, a.atttypmod), \
+                        NOT a.attnotnull, \
+                        COALESCE(a.attnum = ANY(pk.conkey), false), \
+                        COALESCE(array_position(pk.conkey, a.attnum), 0) \
+                 FROM pg_catalog.pg_attribute a \
+                 JOIN pg_catalog.pg_class c ON c.oid = a.attrelid \
+                 JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
+                 LEFT JOIN pg_catalog.pg_constraint pk ON pk.conrelid = c.oid AND pk.contype = 'p' \
+                 WHERE n.nspname = $1 AND c.relkind IN ('r', 'p') \
+                   AND a.attnum > 0 AND NOT a.attisdropped \
+                 ORDER BY c.relname, a.attnum",
+                &[&schema],
+            )
+            .await
+            .map_err(|err| map_error(&err, self.credentials.password()))?;
+        let mut cols_by_table: HashMap<String, Vec<(String, String, bool, bool)>> = HashMap::new();
+        let mut pk_by_table: HashMap<String, Vec<(i32, String)>> = HashMap::new();
+        for row in col_rows {
+            let tbl: String = row.get(0);
+            if !selected_set.contains(&tbl) {
+                continue;
+            }
+            let col_name: String = row.get(1);
+            let data_type: String = row.get(2);
+            let nullable: bool = row.get(3);
+            let is_pk: bool = row.get(4);
+            let pk_pos: i32 = row.get(5);
+            if is_pk {
+                pk_by_table
+                    .entry(tbl.clone())
+                    .or_default()
+                    .push((pk_pos, col_name.clone()));
+            }
+            cols_by_table
+                .entry(tbl)
+                .or_default()
+                .push((col_name, data_type, nullable, is_pk));
+        }
+
+        // 3. Unique indexes / PKs for cardinality detection and UQ badges (one bulk query).
+        let uniq_rows = self
+            .client
+            .query(
+                "SELECT c.relname::text, \
+                        ARRAY( \
+                          SELECT a.attname::text \
+                          FROM unnest(x.indkey[0:x.indnkeyatts - 1]) WITH ORDINALITY AS k(attnum, ord) \
+                          JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid AND a.attnum = k.attnum \
+                          ORDER BY k.ord \
+                        )::text[] \
+                 FROM pg_catalog.pg_index x \
+                 JOIN pg_catalog.pg_class c ON c.oid = x.indrelid \
+                 JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
+                 WHERE n.nspname = $1 AND c.relkind IN ('r', 'p') \
+                   AND x.indisunique AND x.indpred IS NULL",
+                &[&schema],
+            )
+            .await
+            .map_err(|err| map_error(&err, self.credentials.password()))?;
+        let mut unique_sets_by_table: HashMap<String, Vec<BTreeSet<String>>> = HashMap::new();
+        let mut single_unique_by_table: HashMap<String, HashSet<String>> = HashMap::new();
+        for row in uniq_rows {
+            let tbl: String = row.get(0);
+            if !selected_set.contains(&tbl) {
+                continue;
+            }
+            let cols: Vec<String> = row.get(1);
+            if cols.len() == 1 {
+                single_unique_by_table
+                    .entry(tbl.clone())
+                    .or_default()
+                    .insert(cols[0].clone());
+            }
+            if !cols.is_empty() {
+                unique_sets_by_table
+                    .entry(tbl)
+                    .or_default()
+                    .push(cols.into_iter().collect());
+            }
+        }
+
+        // 4. Foreign keys originating from tables in this schema (one bulk query).
+        let fk_rows = self
+            .client
+            .query(
+                "SELECT c.relname::text, \
+                        con.conname::text, \
+                        ARRAY(SELECT a.attname::text FROM unnest(con.conkey) WITH ORDINALITY AS k(attnum, ord) \
+                              JOIN pg_catalog.pg_attribute a ON a.attrelid = con.conrelid AND a.attnum = k.attnum ORDER BY k.ord)::text[], \
+                        rn.nspname::text, \
+                        rc.relname::text, \
+                        ARRAY(SELECT a.attname::text FROM unnest(con.confkey) WITH ORDINALITY AS k(attnum, ord) \
+                              JOIN pg_catalog.pg_attribute a ON a.attrelid = con.confrelid AND a.attnum = k.attnum ORDER BY k.ord)::text[], \
+                        con.confupdtype::text, \
+                        con.confdeltype::text \
+                 FROM pg_catalog.pg_constraint con \
+                 JOIN pg_catalog.pg_class c ON c.oid = con.conrelid \
+                 JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
+                 JOIN pg_catalog.pg_class rc ON rc.oid = con.confrelid \
+                 JOIN pg_catalog.pg_namespace rn ON rn.oid = rc.relnamespace \
+                 WHERE con.contype = 'f' AND n.nspname = $1 \
+                 ORDER BY c.relname, con.conname",
+                &[&schema],
+            )
+            .await
+            .map_err(|err| map_error(&err, self.credentials.password()))?;
+
+        let map_action = |code: String| match code.as_str() {
+            "c" => Some("CASCADE".into()),
+            "r" => Some("RESTRICT".into()),
+            "n" => Some("SET NULL".into()),
+            "d" => Some("SET DEFAULT".into()),
+            _ => Some("NO ACTION".into()),
+        };
+
+        let mut fk_cols_by_table: HashMap<String, HashSet<String>> = HashMap::new();
+        let mut edges = Vec::new();
+        for (idx, row) in fk_rows.into_iter().enumerate() {
+            let tbl: String = row.get(0);
+            if !selected_set.contains(&tbl) {
+                continue;
+            }
+            let con_name: String = row.get(1);
+            let from_columns: Vec<String> = row.get(2);
+            let ref_schema: String = row.get(3);
+            let ref_table: String = row.get(4);
+            let to_columns: Vec<String> = row.get(5);
+            let on_update = map_action(row.get(6));
+            let on_delete = map_action(row.get(7));
+
+            for col in &from_columns {
+                fk_cols_by_table
+                    .entry(tbl.clone())
+                    .or_default()
+                    .insert(col.clone());
+            }
+            let from_set: BTreeSet<String> = from_columns.iter().cloned().collect();
+            let is_one_to_one = unique_sets_by_table.get(&tbl).is_some_and(|sets| {
+                sets.iter()
+                    .any(|uniq| !uniq.is_empty() && uniq.is_subset(&from_set))
+            });
+            let from_id = format!("{schema}.{tbl}");
+            let to_id = format!("{ref_schema}.{ref_table}");
+            edges.push(SchemaGraphEdge {
+                id: format!("{from_id}:{con_name}:{idx}"),
+                name: con_name,
+                from_table: from_id,
+                from_columns,
+                to_table: to_id,
+                to_columns,
+                cardinality: if is_one_to_one {
+                    RelationCardinality::OneToOne
+                } else {
+                    RelationCardinality::ManyToOne
+                },
+                on_update,
+                on_delete,
+            });
+        }
+
+        let tables = selected_names
+            .into_iter()
+            .map(|name| {
+                let mut pk_pairs = pk_by_table.remove(&name).unwrap_or_default();
+                pk_pairs.sort_by_key(|(pos, _)| *pos);
+                let primary_key: Vec<String> = pk_pairs.into_iter().map(|(_, c)| c).collect();
+                let fk_cols = fk_cols_by_table.remove(&name).unwrap_or_default();
+                let single_uniques = single_unique_by_table.remove(&name).unwrap_or_default();
+                let columns = cols_by_table
+                    .remove(&name)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|(col_name, data_type, nullable, is_primary_key)| {
+                        let is_foreign_key = fk_cols.contains(&col_name);
+                        let is_unique = single_uniques.contains(&col_name);
+                        SchemaGraphColumn {
+                            name: col_name,
+                            data_type,
+                            nullable,
+                            is_primary_key,
+                            is_foreign_key,
+                            is_unique,
+                        }
+                    })
+                    .collect();
+                SchemaGraphTable {
+                    id: format!("{schema}.{name}"),
+                    schema: Some(schema.clone()),
+                    name,
+                    columns,
+                    primary_key,
+                }
+            })
+            .collect();
+
+        Ok(SchemaGraph {
+            scope_label: schema,
+            tables,
+            edges,
+            total_tables,
+            truncated,
         })
     }
 
